@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { PLATFORM_LABEL } from '@/lib/shopGroups';
 import { shortCarrier } from '@/lib/shipping';
-import { sumSkus, pivotSizes, normSku, remarksOf, boxKey, countBoxes } from '@/lib/rounds';
+import { sumSkus, pivotSizes, normSku, remarksOf, boxes, countBoxes } from '@/lib/rounds';
 import { assignSns, compareSns, applyDocFix, applySubs, applyMoves, lineFixKey, ANY_TIME, CASH } from '@/lib/r02';
 import R02Upload, { saveR02, stamp } from './R02Upload';
 import CopySkus from './CopySkus';
@@ -21,20 +21,19 @@ const pieces = (orders) => orders.reduce((s, o) => s + (o.os_order_items || []).
 // ใบที่แพลตฟอร์มยังไม่ส่งชื่อขนส่งมา = "ไม่ระบุ"
 const byCarrier = (orders) => {
   const m = new Map();
-  for (const o of orders) {
+  for (const o of boxes(orders).values()) {
     const c = shortCarrier(o.carrier) || 'ไม่ระบุ';
-    if (!m.has(c)) m.set(c, new Set());
-    m.get(c).add(boxKey(o));
+    m.set(c, (m.get(c) || 0) + 1);
   }
-  return [...m].map(([c, boxes]) => [c, boxes.size]).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  return [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 };
 // "ใบ" = ใบปะหน้า (กล่อง) · ถ้ามีกล่องรวมหลายออเดอร์ บอกจำนวนออเดอร์ต่อท้าย จะได้เทียบกับกองใบปะหน้าที่ปริ้นได้ตรง
 const BoxCount = ({ orders }) => {
-  const boxes = countBoxes(orders);
+  const n = countBoxes(orders);
   return (
     <>
-      <b>{boxes}</b> ใบ
-      {boxes !== orders.length && <span className="rhint"> ({orders.length} ออเดอร์ · รวมกล่อง {orders.length - boxes})</span>}
+      <b>{n}</b> ใบ
+      {n !== orders.length && <span className="rhint"> ({orders.length} ออเดอร์ · รวมกล่อง {orders.length - n})</span>}
     </>
   );
 };
