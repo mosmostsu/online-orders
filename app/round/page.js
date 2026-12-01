@@ -33,7 +33,8 @@ async function allPages(query) {
 // หมายเหตุ: ดึงเฉพาะช่องข้อความจากก้อนดิบ (raw) ไม่ดึงทั้งก้อน — ชื่อช่องต่างกันตามแพลตฟอร์ม ดู REMARK_KEYS ใน lib/rounds.js
 const RAW_REMARKS = 'buyer_message,seller_note,message_to_seller,note,remarks,remark,buyerRemark,buyerMessage'
   .split(',').map((k) => `rm_${k}:raw->>${k}`).join(', ');
-const ORDER_COLS = `id, order_id, platform, shop, status, buyer, carrier, rts_at, cancelled_at, note, ${RAW_REMARKS}, os_order_items(sku, product_name, variant, qty, image_url)`;
+// tracking_no + pkg_id: ไว้นับกล่อง — TikTok รวมหลายออเดอร์ไว้ใบปะหน้าเดียว (boxKey ใน lib/rounds.js)
+const ORDER_COLS = `id, order_id, platform, shop, status, buyer, carrier, tracking_no, pkg_id:raw->packages->0->>id, rts_at, cancelled_at, note, ${RAW_REMARKS}, os_order_items(sku, product_name, variant, qty, image_url)`;
 
 // ออเดอร์ที่ปริ้นใบปะหน้า/กดส่งในวันนั้น — เวลาที่ใช้คือ shipAt (lib/rounds.js)
 // ดึงจากสองทาง แล้วกรองด้วย ship_at อีกที:

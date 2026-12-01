@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { PLATFORM_LABEL } from '@/lib/shopGroups';
 import { shortCarrier } from '@/lib/shipping';
-import { sumSkus, pivotSizes, normSku, remarksOf } from '@/lib/rounds';
+import { sumSkus, pivotSizes, normSku, remarksOf, boxKey, countBoxes } from '@/lib/rounds';
 import { assignSns, compareSns, applyDocFix, applySubs, applyMoves, lineFixKey, ANY_TIME, CASH } from '@/lib/r02';
 import R02Upload, { saveR02, stamp } from './R02Upload';
 import CopySkus from './CopySkus';
@@ -17,11 +17,26 @@ const TH = { timeZone: 'Asia/Bangkok' };
 const hhmm = (s) => new Date(s).toLocaleTimeString('th-TH', { ...TH, hour: '2-digit', minute: '2-digit' });
 const shopName = (r) => `${PLATFORM_LABEL[r.platform] || r.platform} ${r.shop}`;
 const pieces = (orders) => orders.reduce((s, o) => s + (o.os_order_items || []).reduce((t, i) => t + (Number(i.qty) || 0), 0), 0);
-// นับใบตามขนส่ง (มากไปน้อย) — ใบที่แพลตฟอร์มยังไม่ส่งชื่อขนส่งมา = "ไม่ระบุ"
+// นับใบปะหน้าตามขนส่ง (มากไปน้อย) — นับกล่อง ไม่ใช่ออเดอร์ (TikTok รวมหลายออเดอร์ไว้กล่องเดียว ดู boxKey)
+// ใบที่แพลตฟอร์มยังไม่ส่งชื่อขนส่งมา = "ไม่ระบุ"
 const byCarrier = (orders) => {
   const m = new Map();
-  for (const o of orders) { const c = shortCarrier(o.carrier) || 'ไม่ระบุ'; m.set(c, (m.get(c) || 0) + 1); }
-  return [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  for (const o of orders) {
+    const c = shortCarrier(o.carrier) || 'ไม่ระบุ';
+    if (!m.has(c)) m.set(c, new Set());
+    m.get(c).add(boxKey(o));
+  }
+  return [...m].map(([c, boxes]) => [c, boxes.size]).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+};
+// "ใบ" = ใบปะหน้า (กล่อง) · ถ้ามีกล่องรวมหลายออเดอร์ บอกจำนวนออเดอร์ต่อท้าย จะได้เทียบกับกองใบปะหน้าที่ปริ้นได้ตรง
+const BoxCount = ({ orders }) => {
+  const boxes = countBoxes(orders);
+  return (
+    <>
+      <b>{boxes}</b> ใบ
+      {boxes !== orders.length && <span className="rhint"> ({orders.length} ออเดอร์ · รวมกล่อง {orders.length - boxes})</span>}
+    </>
+  );
 };
 const Carriers = ({ orders, label }) => {
   const list = byCarrier(orders);
@@ -289,7 +304,7 @@ export default function RoundView({ rounds, st, day, dayText, dayNav, initialRou
             onClick={() => setPick({ r: r.n, s: pick.s })}
             title={r.n === ALL ? 'รวมทุกรอบของวันนี้ — ของที่ยิงข้ามรอบจะหักกันเอง เหลือแต่ขาด/เกินจริงของทั้งวัน' : undefined}
           >
-            {rName(r)} <small>{hhmm(r.from)}–{hhmm(r.to)}</small> <b>{r.shops.reduce((n, x) => n + x.orders.length, 0)}</b>
+            {rName(r)} <small>{hhmm(r.from)}–{hhmm(r.to)}</small> <b>{countBoxes(r.shops.flatMap((x) => x.orders))}</b>
             {r.live && <span className="rlive">กำลังกด</span>}
           </button>
         ))}
@@ -302,7 +317,7 @@ export default function RoundView({ rounds, st, day, dayText, dayNav, initialRou
             data-on={x.key === cur.key && !showExtra && !showOther && !showNotes ? '1' : '0'} aria-current={x.key === cur.key && !showExtra && !showOther && !showNotes ? 'page' : undefined}
             onClick={() => setPick({ r: round.n, s: x.key })}
           >
-            <span className="rdot" />{shopName(x)} <small>{hhmm(x.from)}</small> <b>{x.orders.length}</b>
+            <span className="rdot" />{shopName(x)} <small>{hhmm(x.from)}</small> <b>{countBoxes(x.orders)}</b>
             {x.key in tabBad && (tabBad[x.key] ? <span className="rbad">✗{tabBad[x.key]}</span> : <span className="rgood">✓</span>)}
           </button>
         ))}
@@ -450,7 +465,7 @@ export default function RoundView({ rounds, st, day, dayText, dayNav, initialRou
               {dayText} · กดส่ง {hhmm(cur.from)}–{hhmm(cur.to)} น.{cur.live ? ' (ยังกดอยู่)' : ''}
             </div>
           </div>
-          <div className="rbig"><b>{cur.orders.length}</b> ใบ · <b>{pieces(cur.orders)}</b> ชิ้น</div>
+          <div className="rbig"><BoxCount orders={cur.orders} /> · <b>{pieces(cur.orders)}</b> ชิ้น</div>
         </div>
         <Carriers orders={cur.orders} label="ขนส่ง:" />
 
@@ -587,7 +602,7 @@ export default function RoundView({ rounds, st, day, dayText, dayNav, initialRou
         </div>
 
         <details className="rorders" style={{ marginTop: 10 }}>
-          <summary>ดูรายออเดอร์ ({cur.orders.length} ใบ)</summary>
+          <summary>ดูรายออเดอร์ ({cur.orders.length} ออเดอร์)</summary>
           <table style={{ marginTop: 8 }}>
             <thead><tr><th>ออเดอร์</th><th>ปริ้น/กดส่ง</th><th>สินค้า</th></tr></thead>
             <tbody>
