@@ -21,6 +21,7 @@
 // GET  ?shop=&itemId=&brands=<คำค้น>  → { ok, brands: [{ id, name }] } ยี่ห้อที่ใช้ได้ในหมวดของตะกร้า (Shopee / TikTok)
 // GET  ?shop=&itemId=&attrSearch=<attribute_id>&q=  → { ok, values } ค่าของแอตทริบิวต์ที่ต้องค้น (Shopee)
 // POST { action: 'status', shop, itemId, on: true|false } → เปิด/ปิดการขาย
+// POST { action: 'stock', shop, itemId, skuIds: [model_id], qty } → ตั้งคลังตัวเลือกที่ระบุ (ตั้ง 0 สต็อกหลอกที่ไม่มีรหัสใน ST)
 // POST { action: 'more', shop, itemId, pkg?: { weight, l, w, h }, sizeChart?: รหัสรูป, brand?: { id, name }, attrs?: [{ id, values }] }
 // GET  ?shop=&itemId=&cats=1          → { ok, cats: [{ id, path }] } หมวดปลายของ Shopee
 // GET  ?shop=&itemId=&catNeeds=<id>   → { ok, need: [...] } แอตทริบิวต์บังคับของหมวดใหม่ที่ตะกร้ายังไม่มีค่า (Shopee)
@@ -40,6 +41,7 @@ import { salesUnlocked } from '@/lib/pin';
 import { moreInfo, brandSearch, attrSearch, setStatus, setMore } from '@/lib/basketMore';
 import { fetchImageBytes } from '@/lib/cloneCommon';
 import { itemGallery } from '@/lib/basketGallery';
+import { setStockOne } from '@/lib/autoZero';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -157,6 +159,16 @@ export async function POST(req, ctx) {
     const category = b.category && typeof b.category === 'object' ? { id: b.category.id, attrs: b.category.attrs || {} } : null;
     try {
       return NextResponse.json({ ok: true, ...(await pf.info({ shop, itemId: String(b.itemId), title: str(b.title), description: str(b.description), category })) });
+    } catch (e) { return fail(e); }
+  }
+  if (b.action === 'stock') {
+    const ids = (Array.isArray(b.skuIds) ? b.skuIds : []).map(String).filter((x) => /^\d+$/.test(x));
+    const qty = Number(b.qty);
+    if (!ids.length || ids.length > 200) return NextResponse.json({ ok: false, error: 'skuIds ต้องมี 1-200 ตัว' }, { status: 400 });
+    if (!(Number.isInteger(qty) && qty >= 0 && qty <= 99999)) return NextResponse.json({ ok: false, error: 'qty ไม่ถูกต้อง' }, { status: 400 });
+    try {
+      const results = await setStockOne((await ctx.params).platform, shop, String(b.itemId), ids, qty);
+      return NextResponse.json({ ok: results.every((r) => !r.error), results });
     } catch (e) { return fail(e); }
   }
   if (b.action === 'edit') {
