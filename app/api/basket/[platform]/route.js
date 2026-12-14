@@ -6,7 +6,8 @@
 // GET  ?shop=&itemId=&gallery=<platform>&gshop=&gid= → { ok, images: [url] } รูปทุกรูปของตะกร้าร้านอื่น (plan.sibItems) ให้หน้าสร้างปก
 // POST { shop, itemId, add: [[...], [...]], models: [{ opts, sku, price, stock }] } → { ok, added, warnings }
 //      add ชั้นแรกเป็น { text, image_id } ได้ (ตะกร้าที่สีมีรูปทุกตัว Shopee บังคับให้สีใหม่มีรูป)
-// POST { action: 'upload', shop, data: base64, type, use: 'main'|'option' } → { ok, image_id } อัปโหลดรูปจากเครื่อง (ทุกแพลตฟอร์ม)
+// POST { action: 'upload', shop, data: base64, type, use: 'main'|'option'|'desc' } → { ok, image_id } อัปโหลดรูปจากเครื่อง (ทุกแพลตฟอร์ม)
+//      use 'desc' = รูปในรายละเอียด → { ok, image_id, url } (TikTok/Lazada ใส่ url ใน <img> · Shopee ใช้ image_id ใน descBlocks)
 //      Shopee = image_id · TikTok = uri · Lazada = url — ยังไม่ผูกตะกร้าจนกดบันทึก
 //      หรือ { url } แทน data = รูปของร้านอื่น (ปุ่ม "ร้านอื่นมี") เซิร์ฟเวอร์โหลดเอง — รับเฉพาะ CDN ของแพลตฟอร์ม (IMG_HOSTS)
 // POST { action: 'images', shop, itemId, main: [รหัสรูป] | null, options: { ตัวเลือกชั้นแรก: รหัสรูป } | null } → { ok, main, options, warnings }
@@ -16,7 +17,8 @@
 // POST { shop, itemId, add, models, first?: [ชั้น], main?: [รหัสรูป], options?: { ตัวเลือก: รหัสรูป } } → เพิ่มตัวเลือก + เรียงสีใหม่ขึ้นก่อน + รูป ในการกดครั้งเดียว
 // POST { action: 'structure', shop, itemId, tiers: [{ name, options: [{ from, text }] }], del: [model_id] } → { ok, deleted, reshaped, warnings }
 //      เรียงตัวเลือกใหม่ / เปลี่ยนชื่อตัวเลือก+ชื่อชั้น / ลบตัวเลือก (SKU ที่ใช้ถูกลบด้วย) / ลบ SKU รายตัว
-// POST { action: 'info', shop, itemId, title?, description?, category?: { id, attrs } } → { ok, title, description, category, warnings }
+// POST { action: 'info', shop, itemId, title?, description?, descBlocks?, category?: { id, attrs } } → { ok, title, description, category, warnings }
+//      descBlocks (Shopee): [{ type: 'text', text } | { type: 'image', image_id }] = รายละเอียดแบบมีรูปแทรก (เก็บรูปเดิมไว้ได้)
 //      ชื่อ / รายละเอียด / หมวด (เปลี่ยนหมวดได้เฉพาะ Shopee — แอตทริบิวต์บังคับขาด → 400 payload.need)
 // GET  ?shop=&itemId=&more=1          → { ok, more } สถานะขาย · พัสดุ · ตารางไซส์ · ยี่ห้อ · แอตทริบิวต์ของหมวด (lib/basketMore.js)
 // GET  ?shop=&itemId=&brands=<คำค้น>  → { ok, brands: [{ id, name }] } ยี่ห้อที่ใช้ได้ในหมวดของตะกร้า (Shopee / TikTok)
@@ -130,7 +132,9 @@ export async function POST(req, ctx) {
       let type = String(b.type || '');
       if (b.url) ({ bytes, type } = await fetchImage(String(b.url)));
       if (!bytes.length) return NextResponse.json({ ok: false, error: 'ไม่มีรูป' }, { status: 400 });
-      return NextResponse.json({ ok: true, image_id: await pf.upload(shop, bytes, type, ['option', 'size_chart'].includes(b.use) ? b.use : 'main') });
+      const r = await pf.upload(shop, bytes, type, ['option', 'size_chart', 'desc'].includes(b.use) ? b.use : 'main');
+      // use 'desc' (รูปในรายละเอียด) → { id, url } · อย่างอื่น → รหัสรูปอย่างเดียว
+      return NextResponse.json({ ok: true, image_id: typeof r === 'object' && r ? r.id : r, ...(typeof r === 'object' && r ? { url: r.url } : {}) });
     } catch (e) { return fail(e); }
   }
   if (!digits(b.itemId)) return NextResponse.json({ ok: false, error: 'itemId ไม่ถูกต้อง' }, { status: 400 });
@@ -159,7 +163,8 @@ export async function POST(req, ctx) {
     const str = (x) => (typeof x === 'string' ? x : null);
     const category = b.category && typeof b.category === 'object' ? { id: b.category.id, attrs: b.category.attrs || {} } : null;
     try {
-      return NextResponse.json({ ok: true, ...(await pf.info({ shop, itemId: String(b.itemId), title: str(b.title), description: str(b.description), category })) });
+      const descBlocks = Array.isArray(b.descBlocks) ? b.descBlocks : null;   // Shopee: รายละเอียดแบบมีรูปแทรก
+      return NextResponse.json({ ok: true, ...(await pf.info({ shop, itemId: String(b.itemId), title: str(b.title), description: str(b.description), category, descBlocks })) });
     } catch (e) { return fail(e); }
   }
   if (b.action === 'stock') {
