@@ -12,7 +12,8 @@ import CoverMaker from './CoverMaker';
 // อัปโหลด = เข้าคลังรูปของแพลตฟอร์ม (ยังไม่ผูกตะกร้า) · ยังไม่เขียนลงร้านจนกด "บันทึกรูป" · ตรวจซ้ำที่เซิร์ฟเวอร์ทุกอย่าง
 const LABEL = { shopee: 'Shopee', lazada: 'Lazada', tiktok: 'TikTok' };
 
-export default function BasketImages({ platform, shop, itemId, plan }) {
+// onPending: บอกหน้าแก้ไขว่ามีรูปที่ยังไม่บันทึก → ปุ่ม "อัปเดตข้อมูลการขาย" ส่งรูปไปพร้อมสีใหม่ในการกดครั้งเดียว (null = ไม่มีค้าง)
+export default function BasketImages({ platform, shop, itemId, plan, onPending = null }) {
   const label = LABEL[platform] || platform;
   const router = useRouter();
   const max = plan.maxImages || 8;
@@ -30,6 +31,15 @@ export default function BasketImages({ platform, shop, itemId, plan }) {
   const mainChanged = main.map((x) => x.image_id).join('\u0001') !== (plan.main || []).map((x) => x.image_id).join('\u0001');
   const nOpt = Object.keys(opt).length;
   const dirty = mainChanged || nOpt > 0;
+  useEffect(() => {
+    if (!onPending) return;
+    onPending(dirty && main.length ? {
+      main: mainChanged ? main.map((x) => x.image_id) : null,
+      options: nOpt ? Object.fromEntries(Object.entries(opt).map(([k, g]) => [k, g.image_id])) : null,
+      text: [mainChanged && `รูปสินค้า ${main.length} รูป`, nOpt && `รูปตัวเลือก ${nOpt} ตัว`].filter(Boolean).join(' · '),
+      done: () => { setOpt({}); setMsg({ ok: true, text: '✓ บันทึกรูปไปพร้อมกับการอัปเดตแล้ว' }); },
+    } : null);
+  }, [dirty, mainChanged, nOpt, main, opt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const move = (i, d) => setMain((l) => { const n = [...l]; const j = i + d; if (j < 0 || j >= n.length) return l; [n[i], n[j]] = [n[j], n[i]]; return n; });
   const choose = (g) => {

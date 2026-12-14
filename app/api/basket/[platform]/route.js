@@ -13,6 +13,7 @@
 //      แก้รูปสินค้า (เรียง/ลบ/เพิ่ม) + เปลี่ยนรูปตัวเลือกเดิม
 // POST { action: 'edit', shop, itemId, edits: [{ model_id, sku?, price? }] } → { ok, changed, warnings }
 //      แก้รหัส SKU / ราคาของ SKU เดิม (ทุกแพลตฟอร์ม · TikTok เปลี่ยนรหัสต้องรอตรวจ)
+// POST { shop, itemId, add, models, first?: [ชั้น], main?: [รหัสรูป], options?: { ตัวเลือก: รหัสรูป } } → เพิ่มตัวเลือก + เรียงสีใหม่ขึ้นก่อน + รูป ในการกดครั้งเดียว
 // POST { action: 'structure', shop, itemId, tiers: [{ name, options: [{ from, text }] }], del: [model_id] } → { ok, deleted, reshaped, warnings }
 //      เรียงตัวเลือกใหม่ / เปลี่ยนชื่อตัวเลือก+ชื่อชั้น / ลบตัวเลือก (SKU ที่ใช้ถูกลบด้วย) / ลบ SKU รายตัว
 // POST { action: 'info', shop, itemId, title?, description?, category?: { id, attrs } } → { ok, title, description, category, warnings }
@@ -180,7 +181,11 @@ export async function POST(req, ctx) {
   const models = Array.isArray(b.models) ? b.models : [];
   if (models.length > 200) return NextResponse.json({ ok: false, error: 'SKU ใหม่เยอะเกิน (ครั้งละไม่เกิน 200)' }, { status: 400 });
   try {
-    const r = await pf.add({ shop, itemId: String(b.itemId), add, models });
+    // first: ชั้นที่ให้ตัวเลือกใหม่ขึ้นก่อน (สีใหม่เป็นสีแรก) · main/options: รูปที่แก้ค้างในส่วนรูปสินค้า ส่งไปในการกดครั้งเดียวกัน
+    const first = Array.isArray(b.first) ? b.first.filter((x) => Number.isInteger(x) && x >= 0 && x < 3) : [];
+    const main = Array.isArray(b.main) ? b.main : null;
+    const options = b.options && typeof b.options === 'object' && !Array.isArray(b.options) ? b.options : null;
+    const r = await pf.add({ shop, itemId: String(b.itemId), add, models, first, main, options });
     return NextResponse.json({ ok: true, ...r });
   } catch (e) { return fail(e); }
 }
