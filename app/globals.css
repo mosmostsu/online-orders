@@ -1663,6 +1663,8 @@ button.tab[data-on="1"] { color: #fff; }
 @media print {
   .rcard[data-view="rows"] > :not(.rprint) { display: none !important; }
   .rcard[data-view="rows"] { page: rows; }
+  /* ทั้งหน้าใช้หน้า "rows" ด้วย — ไม่งั้นแถบขนส่งรอบ (อยู่นอก .rcard) ไปอยู่หน้าแบบปกติ แล้วเบราว์เซอร์ตัดขึ้นหน้าใหม่ตอนเปลี่ยนชนิดหน้า ตารางเลยไปเริ่มหน้า 2 */
+  .rpage:has(.rcard[data-view="rows"]) { page: rows; }
   .rprint { display: table; width: 100%; table-layout: fixed; border-collapse: collapse; font: 7.5px/1.2 Arial, "Noto Sans Thai", sans-serif; color: #000; }
   .rprint th, .rprint td { border: 0.5px solid #c4c4c4; padding: 0.5px 3px; white-space: nowrap; overflow: hidden; text-overflow: clip; text-align: left; }
   .rprint th { font-weight: 700; text-transform: none; letter-spacing: 0; color: #000; background: none; font-size: 7.5px; }
