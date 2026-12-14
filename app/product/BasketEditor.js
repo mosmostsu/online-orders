@@ -9,6 +9,7 @@ import BasketMore from './BasketMore';
 // หน้าแก้ไขสินค้า Shopee / Lazada / TikTok (หน้าตาตาม BigSeller) — /product/<platform>/[shop]/[id]/edit · บันทึกที่ /api/basket/<platform>
 //   แถบบน: ← กลับ · สถานะ · ปุ่ม "อัปเดต"
 //   ตัวเลือกสินค้า: กล่องละชั้น (สี / ไซส์) ตัวเลือกเดิมล็อกไว้ เพิ่มตัวใหม่ได้ · สีใหม่เลือกรูปได้ (Shopee บังคับถ้าสีเดิมมีรูป)
+//   กด "อัปเดต" ครั้งเดียว: เพิ่มสี + สีใหม่ขึ้นเป็นสีแรก (ติ๊กไว้เป็นค่าเริ่มต้น) + รูปที่แก้ค้างในส่วนรูปสินค้า (ปก ฯลฯ)
 //   ข้อมูลสินค้า: app/product/BasketInfo.js (ชื่อ/รายละเอียด/หมวด — ปุ่ม "บันทึกข้อมูล")
 //   รูปสินค้า: app/product/BasketImages.js (บันทึกแยก — ปุ่ม "บันทึกรูป")
 //   การขายและจัดส่ง + ยี่ห้อและคุณสมบัติ: app/product/BasketMore.js (โหลดแยก บันทึกแยก)
@@ -47,6 +48,10 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
   const skuEditable = plan.skuEditable !== false;
   // โหมดจัดการตัวเลือกเดิม (เรียง/เปลี่ยนชื่อ/ลบ) — null = ปิด · ระหว่างนี้เพิ่มตัวเลือกใหม่/แก้ราคาไม่ได้ (บันทึกแยก)
   const [shape, setShape] = useState(null);     // { tiers: [{ name, options: [{ from, text, del }] }], del: [model_id] }
+  // สีใหม่ขึ้นเป็นสีแรก (กฎร้าน) — ส่งไปพร้อมการเพิ่มสี เรียงในคำสั่งเดียวกัน ไม่ต้องกดจัดการตัวเลือกอีกรอบ
+  const [newFirst, setNewFirst] = useState(true);
+  // รูปที่แก้ค้างในส่วนรูปสินค้า (BasketImages onPending) — ส่งไปพร้อมสีใหม่ในการกดอัปเดตครั้งเดียว
+  const [imgPending, setImgPending] = useState(null);
 
   const tiers = plan.tiers;
   const sizeTier = plan.sizeTier;
@@ -197,13 +202,18 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
   const badEdits = edits.filter((x) => (x.price !== undefined && !(Number(x.price) > 0)) || (x.sku !== undefined && !x.sku)).length;
   const setE = (id, f, v) => setEdit((x) => ({ ...x, [id]: { ...(x[id] || {}), [f]: v } }));
 
+  // ชั้นที่ให้ตัวเลือกใหม่ขึ้นก่อน · รูปค้างที่ส่งรวม (TikTok ส่งรวมได้แค่รูปสินค้า — รูปตัวเลือกสีเดิมต้องบันทึกแยก)
+  const newTier = colorTier >= 0 ? colorTier : (tiers.length === 1 && sizeTier < 0 ? 0 : -1);   // ชั้นสี (ตะกร้ามีแต่สี = ชั้นเดียว)
+  const firstTiers = newFirst && newTier >= 0 && add[newTier]?.length && tiers[newTier]?.options.length ? [newTier] : [];
+  const withImg = imgPending && (platform !== 'tiktok' || !imgPending.options) ? imgPending : null;
   async function save() {
     const lines = add.map((l, ti) => (l.length ? `${tiers[ti]?.name}: ${l.map((o) => o.text).join(', ')}` : null)).filter(Boolean);
     const eLines = edits.slice(0, 8).map((x) => `${x.m.sku || x.model_id}: ${x.sku !== undefined ? `รหัส → ${x.sku} ` : ''}${x.price !== undefined ? `ราคา ${baht(x.m.price)} → ${baht(x.price)}` : ''}`);
     if (edits.length > 8) eLines.push(`…และอีก ${edits.length - 8} ตัว`);
     const parts = [
       edits.length && `แก้ SKU เดิม ${edits.length} ตัว:\n${eLines.join('\n')}`,
-      rows.length && `${lines.join('\n')}\nSKU ใหม่ ${rows.length} ตัว (ตัวเลือกเดิมไม่ถูกแตะ)`,
+      rows.length && `${lines.join('\n')}\nSKU ใหม่ ${rows.length} ตัว (ตัวเลือกเดิมไม่ถูกแตะ)${firstTiers.length ? `\nสีใหม่ขึ้นเป็นสีแรกใน "${tiers[newTier].name}"` : ''}`,
+      rows.length && withImg && `รูป: ${withImg.text}`,
     ].filter(Boolean);
     if (!window.confirm(`อัปเดตตะกร้าจริงใน ${label} ${shop}?\n\n${parts.join('\n\n')}`)) return;
     setBusy(true); setMsg(null);
@@ -228,11 +238,14 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
         shop, itemId,
         add: tiers.map((_, ti) => add[ti].map((o) => (ti === 0 && o.image_id ? { text: o.text, image_id: o.image_id } : o.text))),
         models: rows.map((r) => ({ opts: r.opts.map((o) => o.text), sku: r.sku, price: Number(r.price), stock: Number(r.stock) })),
+        first: firstTiers,
+        ...(withImg ? { main: withImg.main, options: withImg.options } : {}),
       };
       const res = await fetch(`/api/basket/${platform}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
       const j = await res.json().catch(() => ({ ok: false, error: `เซิร์ฟเวอร์ตอบ ${res.status}` }));
       if (!j.ok) throw new Error(j.error);
-      setMsg({ ok: true, text: `✓ ${[...done, `เพิ่ม ${j.added.length} SKU แล้ว`].join(' · ')}${j.warnings?.length ? ' · ' + j.warnings.join(' · ') : ''}` });
+      if (withImg) withImg.done();
+      setMsg({ ok: true, text: `✓ ${[...done, `เพิ่ม ${j.added.length} SKU แล้ว`, firstTiers.length && 'สีใหม่ขึ้นเป็นสีแรก', withImg && 'บันทึกรูปแล้ว'].filter(Boolean).join(' · ')}${j.warnings?.length ? ' · ' + j.warnings.join(' · ') : ''}` });
       setAdd([[], []]); setOvr({});
       router.refresh();
     } catch (e) {
@@ -379,6 +392,13 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
               {msg && <span className={msg.ok ? 'ok-t' : 'danger'}>{msg.text}</span>}
               {!msg && dirty && <span className="sku">{edits.length > 0 && `แก้ ${edits.length} SKU · `}ตัวเลือกใหม่ {nNewOpt} · SKU ใหม่ {rows.length} · ยังไม่ได้อัปเดต</span>}
               {problems.map((p) => <span key={p} className="danger">{p}</span>)}
+              {newTier >= 0 && add[newTier]?.length > 0 && (
+                <label className="sku" style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }} title="เรียงในคำสั่งเดียวกับที่เพิ่มสี ไม่ต้องกดจัดการตัวเลือกอีกรอบ">
+                  <input type="checkbox" checked={newFirst} onChange={(e) => setNewFirst(e.target.checked)} disabled={busy} />สีใหม่ขึ้นเป็นสีแรก
+                </label>
+              )}
+              {rows.length > 0 && withImg && <span className="sku">+ รูปที่ยังไม่บันทึก ({withImg.text}) ส่งไปพร้อมกัน</span>}
+              {rows.length > 0 && imgPending && !withImg && <span className="danger">TikTok: บันทึกรูปตัวเลือกสีเดิมแยกก่อน</span>}
               <button type="button" className="btn dark" onClick={save} disabled={!canSave}>{busy ? 'กำลังอัปเดต…' : 'อัปเดตข้อมูลการขาย'}</button>
             </div>
           </div>
@@ -483,7 +503,7 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
                     <div key={ti} className="etier">
                       <div className="etier-h"><b>{t.name}</b><span className="sku">{all[ti].length} ตัวเลือก</span></div>
                       <div className="basket-opts">
-                        {all[ti].map((o) => (
+                        {(newFirst && ti === newTier ? [...all[ti].filter((o) => !o.old), ...all[ti].filter((o) => o.old)] : all[ti]).map((o) => (
                           <span key={o.text} className={'opt ' + (o.old ? '' : 'new')}>
                             {ti === 0 && o.image_url ? <img className="opt-img" src={o.image_url} alt="" loading="lazy" /> : <span className="ck">{o.old ? '☑' : '＋'}</span>}
                             {o.text}{o.code && <span className="mono sku"> {o.code}</span>}
@@ -662,7 +682,7 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
         </nav>
 
         <div className="emain">
-      <BasketImages platform={platform} shop={shop} itemId={itemId} plan={plan} />
+      <BasketImages platform={platform} shop={shop} itemId={itemId} plan={plan} onPending={setImgPending} />
 
       {plan.info && <BasketInfo platform={platform} shop={shop} itemId={itemId} info={plan.info} sellerUrl={sellerUrl} auditing={plan.auditing} />}
 
