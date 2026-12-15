@@ -6,7 +6,7 @@
 // ราคาโปรดึงจากโปรจริงบนแพลตฟอร์ม (lib/discounts.js promoIndex) จำไว้ 10 นาทีต่อร้าน · Lazada / ThisShop = ราคาโปรที่ซิงก์ไว้
 // ร้านที่ไม่มี API โปร (Thaimart / Shopee MVP) ขึ้น "ไม่มีข้อมูลโปร" และไม่นับในตัวกรอง
 // ปลดล็อกรหัส (SALES_PIN เดียวกับหน้า /money) แล้ว: ปุ่ม "แก้โปร" ในตารางที่กางออก (ป็อปอัพเดียวกับหน้าสินค้า)
-// + กำไรที่ราคาโปร (lib/profit.js — ค่าธรรมเนียมจริงจากเงินเข้า 30 วัน และทุนจากบิลรับของ) ทั้งในตารางและตอนพิมพ์ราคาใหม่
+// + กำไรที่ราคาโปร (lib/profit.js — ค่าธรรมเนียมจริงจากเงินเข้า 30 วัน ค่า Ads/อื่นๆ ที่ตั้งไว้ ทุนจากบิลรับของ แยก VAT แล้ว) ทั้งในตารางและตอนพิมพ์ราคาใหม่
 import { Fragment } from 'react';
 import Link from 'next/link';
 import { cookies } from 'next/headers';
@@ -23,7 +23,7 @@ import ExtLink from '../../compare/ExtLink';
 import PinBox from '../../PinBox';
 import PromoPop from '../../product/PromoPop';
 import { salesUnlocked } from '@/lib/pin';
-import { feeRates, feeRateFor, skuCosts, profitAt } from '@/lib/profit';
+import { feeRates, feeRateFor, skuCosts, profitAt, extraRate, loadProfitSettings } from '@/lib/profit';
 
 export const dynamic = 'force-dynamic';
 
@@ -261,14 +261,17 @@ export default async function DiscountComparePage({ searchParams }) {
   const sortBy = unlocked && sp?.s === 'loss' ? 'loss' : '';
   const filtered = f === 'all' ? all : all.filter((a) => a.p[f]);
   let rates = null;
+  let extras = null;   // % ค่า Ads + ค่าแพ็ค ค่าแรง ที่ตั้งไว้ในหน้า /money ต่อช่อง (lib/profitCalc.js)
   let costs = null;
   if (unlocked && filtered.length) {
     try {
       const keysOf = (list) => list.flatMap(({ r }) => (r.mx || []).map((m) => m.k));
       const rt = await feeRates();
       rates = picked.map((s) => feeRateFor(rt, s.platform, s.shop));
+      const ps = await loadProfitSettings();
+      extras = picked.map((s) => extraRate(ps, s.platform));
       if (sortBy === 'loss') costs = await skuCosts(keysOf(filtered));
-    } catch { rates = null; costs = null; }   // คิดกำไรไม่ได้ก็ยังเทียบโปรได้ (เรียงแบบปกติ)
+    } catch { rates = null; extras = null; costs = null; }   // คิดกำไรไม่ได้ก็ยังเทียบโปรได้ (เรียงแบบปกติ)
   }
   // กำไร % ต่ำสุดของตัวเลือกที่ติดโปรในตะกร้า ทุกร้าน (% เท่ากันใช้บาทตัดสิน) — null = คิดไม่ได้ (ไม่ติดโปร / ไม่มีทุน)
   // ผู้ใช้ขอดูขาดทุนเป็น % ไม่ใช่บาท (2026-10-23)
@@ -279,7 +282,7 @@ export default async function DiscountComparePage({ searchParams }) {
       if (!c) continue;
       (m.has || []).forEach((on, i) => {
         const x = pIdx[i]?.by?.[m.k];
-        const g = on && x ? profitAt(x.p, c.c, rates?.[i]) : null;
+        const g = on && x ? profitAt(x.p, c.c, rates?.[i], extras?.[i]) : null;
         if (g && (lo === null || g.pct < lo.pct || (g.pct === lo.pct && g.profit < lo.profit))) lo = g;
       });
     }
@@ -318,7 +321,7 @@ export default async function DiscountComparePage({ searchParams }) {
   let pf = null;
   if (unlocked && rates && pageRows.length) {
     try {
-      pf = { rates, costs: costs || await skuCosts(pageRows.flatMap(({ r }) => (r.mx || []).map((m) => m.k))) };
+      pf = { rates, extras, costs: costs || await skuCosts(pageRows.flatMap(({ r }) => (r.mx || []).map((m) => m.k))) };
     } catch { pf = null; }   // คิดกำไรไม่ได้ก็ยังเทียบโปรได้
   }
   // กำไร % ต่ำสุดของตัวที่ติดโปร ต่อช่อง (โชว์ในแถวสรุป)
@@ -329,7 +332,7 @@ export default async function DiscountComparePage({ searchParams }) {
       const x = pIdx[i]?.by?.[m.k];
       const c = pf?.costs[m.k];
       if (!m.has?.[i] || !x || !c) continue;
-      const g = profitAt(x.p, c.c, pf.rates[i]);
+      const g = profitAt(x.p, c.c, pf.rates[i], pf.extras[i]);
       if (g) { lo = lo === null ? g.pct : Math.min(lo, g.pct); hi = hi === null ? g.pct : Math.max(hi, g.pct); }
     }
     return lo === null ? null : { lo, hi };
@@ -427,7 +430,7 @@ export default async function DiscountComparePage({ searchParams }) {
                 <span className="sku">เรียง</span>
                 <HoverLink className="chip" data-on={!sortBy ? '1' : '0'} href={qs({ s: '', page: 1 })}>ปกติ<Pending /></HoverLink>
                 <HoverLink className="chip" data-on={sortBy === 'loss' ? '1' : '0'} data-tone="err" href={qs({ s: 'loss', page: 1 })}
-                  title="ตะกร้าที่ตัวเลือกติดโปรขาดทุน % มากสุดขึ้นก่อน — คิดจากราคาโปร ทุน และค่าธรรมเนียมจริง · ตะกร้าที่คิดกำไรไม่ได้อยู่ท้าย">
+                  title="ตะกร้าที่ตัวเลือกติดโปรขาดทุน % มากสุดขึ้นก่อน — คิดจากราคาโปร ทุน ค่าธรรมเนียมจริง ค่า Ads/อื่นๆ ที่ตั้งไว้ และแยก VAT แล้ว · ตะกร้าที่คิดกำไรไม่ได้อยู่ท้าย">
                   ขาดทุนมากสุดก่อน<Pending />
                 </HoverLink>
               </span>
@@ -451,6 +454,7 @@ export default async function DiscountComparePage({ searchParams }) {
                   <div key={`${s.platform}:${s.shop}`}>
                     <b>{shopLabel(s)}</b>
                     {pf?.rates[i] != null && <div className="sku" title="ที่โดนหักจริง (ค่าธรรมเนียม + ค่าส่ง + ปรับยอด) ÷ ราคาหลังร้านลด จากเงินเข้า 30 วันล่าสุด (หน้า /money)">ค่าธรรมเนียม ~{Math.round(pf.rates[i] * 1000) / 10}%</div>}
+                    {pf?.rates[i] != null && pf.extras?.[i] > 0 && <div className="sku" title="ค่า Ads + ค่าแพ็ค ค่าแรง ที่ตั้งไว้ในหน้าเงินเข้า">+ Ads/อื่นๆ {Math.round(pf.extras[i] * 1000) / 10}%</div>}
                     {ix?.err ? <div className="sku danger" title={ix.err}>{shortErr(ix.err)}</div>
                       : !ix ? <div className="sku">ไม่มีข้อมูลโปร (ไม่มี API)</div>
                         : (
@@ -565,7 +569,7 @@ function PromoMatrix({ r, p, picked, idx, pf, canEdit, moreHref, showAll }) {
                           {url && <ExtLink href={url}>หลังบ้าน ↗</ExtLink>}
                           {canEdit && EDIT_PLATFORMS.includes(s.platform) && idx[i] && !idx[i].err && (
                             <PromoPop platform={s.platform} shop={s.shop} itemId={nd.pid} title={nd.title}
-                              profit={pf ? { rate: pf.rates[i], costs: rowCosts } : null}>แก้โปร</PromoPop>
+                              profit={pf ? { rate: pf.rates[i], extra: pf.extras[i], costs: rowCosts } : null}>แก้โปร</PromoPop>
                           )}
                         </div>
                       );
@@ -582,7 +586,7 @@ function PromoMatrix({ r, p, picked, idx, pf, canEdit, moreHref, showAll }) {
                 const x = idx[i]?.by?.[m.k];
                 const cost = pf?.costs[m.k];
                 const price = x ? x.p : Number(x?.n ?? m.price?.[i]);
-                return cost && st[i] !== 'n' ? profitAt(price, cost.c, pf.rates[i]) : null;
+                return cost && st[i] !== 'n' ? profitAt(price, cost.c, pf.rates[i], pf.extras[i]) : null;
               });
               const top = gs.filter(Boolean).length >= 2 ? Math.max(...gs.filter(Boolean).map((g) => g.pct)) : null;
               return (
@@ -609,7 +613,7 @@ function PromoMatrix({ r, p, picked, idx, pf, canEdit, moreHref, showAll }) {
                         )}
                         {g && (
                           <div className={`cmp-profit${top !== null && g.pct === top ? ' best' : ''}`}
-                            title={`ทุน ${baht(cost.c)}${cost.est ? ' (ประมาณ)' : ''} · ค่าธรรมเนียม ${Math.round(pf.rates[i] * 1000) / 10}%${x ? '' : ' · ที่ราคาปกติ'}`}>
+                            title={`ทุน ${baht(cost.c)}${cost.est ? ' (ประมาณ)' : ''} · ค่าธรรมเนียม ${Math.round(pf.rates[i] * 1000) / 10}%${pf.extras?.[i] > 0 ? ` · Ads/อื่นๆ ${Math.round(pf.extras[i] * 1000) / 10}%` : ''} · แยก VAT แล้ว${x ? '' : ' · ที่ราคาปกติ'}`}>
                             <span className={g.profit < 0 ? 'danger' : undefined}>{baht(g.profit)}</span>
                             <span className={`badge ${profitTone(g.pct)}`}>{g.pct}%</span>
                           </div>

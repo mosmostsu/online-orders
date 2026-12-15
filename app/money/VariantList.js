@@ -1,5 +1,6 @@
 'use client';
 import { useState } from 'react';
+import { exVat } from '@/lib/profitCalc';
 
 // ตัวเลือกสี/ไซส์ข้างในตะกร้า — โหลดตอนกดกาง ไม่ใช่ส่งมาพร้อมหน้า
 //
@@ -12,7 +13,8 @@ const baht = (n) => {
 const pct = (part, whole) => (Number(whole) > 0 ? Math.round((Number(part) / Number(whole)) * 100) : null);
 const tone = (p) => (p === null ? 'dim' : p >= 65 ? 'ok' : p >= 55 ? 'warn' : 'err');
 
-export default function VariantList({ count, pick, by, from, to, platform = 'tiktok' }) {
+// extra = % ค่า Ads/อื่นๆ ที่ตั้งไว้ (สัดส่วน) — กำไร/ชิ้นคิดสูตรเดียวกับหน้า /money: (เข้า − ทุน) ÷ 1.07 − extra × ยอดขายหลังร้านลด
+export default function VariantList({ count, pick, by, from, to, platform = 'tiktok', extra = 0 }) {
   const [rows, setRows] = useState(null);
   const [costs, setCosts] = useState(null);
   const [state, setState] = useState('idle');   // idle | loading | error
@@ -45,7 +47,8 @@ export default function VariantList({ count, pick, by, from, to, platform = 'tik
               const keep = pct(v.settlement, v.gross);
               const disc = pct(Math.abs(Number(v.seller_discount) || 0), v.gross);
               const c = costs?.[v.sku];
-              const profit = c && qty ? Number(v.settlement) / qty - Number(c.cost) : null;
+              const sales = Math.max(0, Number(v.gross || 0) + Number(v.seller_discount || 0));
+              const profit = c && qty ? exVat(Number(v.settlement) / qty - Number(c.cost)) - (extra * sales) / qty : null;
               return (
                 <tr key={v.sku || '-'}>
                   <td>{v.variant || v.sku || '—'}<span className="sku"> {v.sku}</span></td>
