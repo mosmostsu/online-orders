@@ -255,6 +255,31 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
     finally { setBusy(false); }
   }
 
+  // ── ตั้งคลัง 0 ทั้งตะกร้า — ตะกร้าที่ปิดขายไม่ได้ (ติดแคมเปญ) ใช้แทนการปิด ──
+  //   ไฟล์ ST รอบใหม่ Colab ตั้งตัวเลขจริงทับ ต้องกดซ้ำหลังทุกรอบ · ไม่แตะราคา/โปร/รหัส SKU
+  const inStock = (plan.models || []).filter((m) => Number(m.stock) > 0);
+  async function zeroStock() {
+    if (!inStock.length) return;
+    const total = inStock.reduce((n, m) => n + Number(m.stock), 0);
+    if (!window.confirm(`ตั้งคลังเป็น 0 ใน ${label} ${shop}?\n\n${inStock.length} ตัวเลือกที่ยังมีของ (รวม ${total} ชิ้น) → 0\nราคา โปร และรหัส SKU ไม่เปลี่ยน\n\nไฟล์ ST รอบใหม่จะตั้งตัวเลขจริงทับ ต้องกดซ้ำหลังทุกรอบ`)) return;
+    setBusy(true); setMsg(null);
+    const ids = inStock.map((m) => String(m.model_id));
+    const failed = [];
+    try {
+      for (let i = 0; i < ids.length; i += 200) {   // API รับครั้งละไม่เกิน 200
+        const res = await fetch(`/api/basket/${platform}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'stock', shop, itemId, skuIds: ids.slice(i, i + 200), qty: 0 }) });
+        const j = await res.json().catch(() => ({ ok: false, error: `เซิร์ฟเวอร์ตอบ ${res.status}` }));
+        if (!Array.isArray(j.results)) throw new Error(j.error || 'ไม่ได้ผลตอบกลับ');
+        failed.push(...j.results.filter((r) => r.error));
+      }
+      setMsg(failed.length
+        ? { ok: false, text: `ตั้ง 0 ไม่ติด ${failed.length} จาก ${ids.length} ตัวเลือก: ${failed[0].error}` }
+        : { ok: true, text: `✓ ตั้งคลัง 0 แล้ว ${ids.length} ตัวเลือก` });
+      router.refresh();
+    } catch (e) { setMsg({ ok: false, text: `ตั้งคลัง 0 ไม่สำเร็จ: ${e.message}` }); }
+    finally { setBusy(false); }
+  }
+
   // ── จัดการตัวเลือกเดิม ──
   const startShape = () => {
     setShape({ tiers: tiers.map((t) => ({ name: t.name, options: t.options.map((o, i) => ({ from: i, text: o.text, del: false })) })), del: [] });
@@ -399,6 +424,10 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
               )}
               {rows.length > 0 && withImg && <span className="sku">+ รูปที่ยังไม่บันทึก ({withImg.text}) ส่งไปพร้อมกัน</span>}
               {rows.length > 0 && imgPending && !withImg && <span className="danger">TikTok: บันทึกรูปตัวเลือกสีเดิมแยกก่อน</span>}
+              {plan.hasModel && !shape && (
+                <button type="button" className="btn" onClick={zeroStock} disabled={busy || dirty || !inStock.length}
+                  title={inStock.length ? 'ตั้งคลังทุกตัวเลือกที่ยังมีของเป็น 0 (ใช้แทนปิดขาย เช่น ตะกร้าติดแคมเปญ)' : 'ทุกตัวเลือกคลังเป็น 0 แล้ว'}>ตั้งคลัง 0 ทั้งตะกร้า</button>
+              )}
               <button type="button" className="btn dark" onClick={save} disabled={!canSave}>{busy ? 'กำลังอัปเดต…' : 'อัปเดตข้อมูลการขาย'}</button>
             </div>
           </div>
