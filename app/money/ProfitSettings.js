@@ -39,7 +39,7 @@ export default function ProfitSettings({ settings, platform }) {
   }
 
   const num = (v, set) => (
-    <input type="number" min="0" max="50" step="0.1" value={v} onChange={(e) => set(e.target.value)} style={{ width: 70 }} disabled={settings?.missing || busy} />
+    <input type="number" min="0" max="50" step="0.1" value={v} onChange={(e) => set(e.target.value)} style={{ width: 70 }} disabled={busy} />
   );
 
   return (
@@ -47,10 +47,7 @@ export default function ProfitSettings({ settings, platform }) {
       <summary>
         หักจากกำไรแล้ว: VAT · Ads {cur}%{oth > 0 ? ` · ค่าแพ็ค/ค่าแรง ${oth}%` : ' · ค่าแพ็ค/ค่าแรง ยังไม่ได้ตั้ง'} (กดเพื่อแก้)
       </summary>
-      {settings?.missing ? (
-        <p>ยังตั้งค่าไม่ได้ ต้องรันไฟล์ supabase/072_profit_settings.sql ใน Supabase ก่อน · ตอนนี้หักแค่ VAT</p>
-      ) : (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', marginTop: 8 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', marginTop: 8 }}>
           {PLATFORMS.map(([k, label]) => (
             <label key={k}>Ads {label} {num(ads[k], (v) => setAds((a) => ({ ...a, [k]: v })))} %</label>
           ))}
@@ -58,7 +55,6 @@ export default function ProfitSettings({ settings, platform }) {
           <button onClick={save} disabled={busy}>{busy ? 'กำลังบันทึก...' : 'บันทึก'}</button>
           {msg && <span>{msg}</span>}
         </div>
-      )}
       <p style={{ marginTop: 6 }}>% คิดจากยอดขายหลังร้านลด · Ads = ค่าโฆษณาต่อเดือน ÷ ยอดขายเดือนนั้น · ใช้กับหน้าส่วนลดด้วย</p>
     </details>
   );
