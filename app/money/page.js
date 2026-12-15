@@ -19,6 +19,9 @@ import { salesUnlocked } from '@/lib/pin';
 import SyncMoney from './SyncMoney';
 import RefreshWhile from './RefreshWhile';
 import VariantList from './VariantList';
+import ProfitSettings from './ProfitSettings';
+import { loadProfitSettings } from '@/lib/profitSettings';
+import { extraRate, exVat } from '@/lib/profitCalc';
 
 export const dynamic = 'force-dynamic';
 
@@ -106,6 +109,13 @@ export default async function MoneyPage({ searchParams }) {
     );
   }
   const platform = PLATFORMS.includes(sp?.platform) ? sp.platform : 'tiktok';
+  // กำไรหัก VAT + ค่า Ads/ค่าแพ็ค ค่าแรง ที่ตั้งไว้ (lib/profitCalc.js, กล่องตั้งค่าในหน้านี้)
+  const profitSettings = await loadProfitSettings();
+  const extra = extraRate(profitSettings, platform);
+  // ยอดขายหลังร้านลด (ร้านลดเป็นค่าติดลบ) — ฐานของ % ค่า Ads/อื่นๆ
+  const salesOf = (gross, disc) => Math.max(0, Number(gross || 0) + Number(disc || 0));
+  // ค่า Ads/อื่นๆ หักหลังแยก VAT — ใบ Ads TikTok ไม่มี VAT ให้หักคืน (ดู lib/profitCalc.js)
+  const netProfit = (moneyIn, cost, sales) => exVat(Number(moneyIn || 0) - Number(cost || 0)) - extra * sales;
   // ทั้ง Shopee (SOLID/REAL/...) และ TikTok (SOLID/MVP) มีหลายร้าน — เลือกดูทีละร้านได้ ไม่เลือก = รวมทุกร้านของแพลตฟอร์มนั้น
   const shop = typeof sp?.shop === 'string' && sp.shop ? sp.shop : null;
   const days = RANGES.some((r) => r.days === Number(sp?.days)) ? Number(sp.days) : 30;
@@ -295,16 +305,28 @@ export default async function MoneyPage({ searchParams }) {
 
   // ค้นด้วยชื่อสินค้า รหัสตะกร้า หรือรหัสสี/ไซส์ข้างใน แล้วเรียงตามคอลัมน์ที่เลือก
   const hasCosts = Boolean(costMap && Object.keys(costMap).length);
-  // ทุน/กำไรของแต่ละแถวคิดมาจากฐานข้อมูลแล้ว (ดู supabase/026_basket_profit.sql)
-  const allSkuRows = bySku?.rows || [];
+  // ทุนของแต่ละแถวคิดมาจากฐานข้อมูลแล้ว (ดู supabase/026_basket_profit.sql)
+  // กำไรคิดใหม่ตรงนี้: (เข้าจริงส่วนที่รู้ทุน + ตีคืน − ทุน − Ads/อื่นๆ) ÷ 1.07 · กำไร % ยังเทียบราคาป้ายเหมือนเดิม
+  // ตีคืน = ยอดสุทธิของออเดอร์ที่คืน (ขาย + คืนเงิน + ค่าส่งไป-กลับ) ของยังกลับมา จึงไม่มีทุน เหลือแต่ส่วนที่เสียไป
+  const allSkuRows = (bySku?.rows || []).map((r) => {
+    if (!(Number(r.cov_qty) > 0)) return r;
+    const g = Number(r.gross) || 0;
+    const covSales = g > 0 ? (Number(r.cov_gross) * salesOf(r.gross, r.seller_discount)) / g : Number(r.cov_gross);
+    const profit = netProfit(Number(r.cov_settlement) + Number(r.ret_settlement || 0), r.cost, covSales);
+    return { ...r, profit, margin: Number(r.cov_gross) > 0 ? profit / Number(r.cov_gross) : null };
+  });
 
   // ยอดรวมทุน/กำไร — นับเฉพาะแถวที่มีทุนครบ แล้วบอกว่าครอบคลุมกี่ % ของชิ้นที่ขาย
   const costTot = (() => {
     if (!bySku || bySku.tot_cov_qty === undefined || !Number(bySku.tot_cov_qty)) return null;
     const cost = Number(bySku.tot_cost || 0);
+    const g = Number(bySku.tot_gross) || 0;
+    const covSales = g > 0
+      ? (Number(bySku.tot_cov_gross || 0) * salesOf(bySku.tot_gross, bySku.tot_seller_discount)) / g
+      : Number(bySku.tot_cov_gross || 0);
     return {
       cost,
-      profit: Number(bySku.tot_cov_settlement || 0) - cost,
+      profit: netProfit(Number(bySku.tot_cov_settlement || 0) + Number(bySku.returns || 0), cost, covSales),
       gross: Number(bySku.tot_cov_gross || 0),
       coverage: Number(bySku.tot_qty) ? Number(bySku.tot_cov_qty) / Number(bySku.tot_qty) : 0,
     };
@@ -471,12 +493,13 @@ export default async function MoneyPage({ searchParams }) {
               <b className={costTot.profit < 0 ? 'danger' : undefined}>{baht(costTot.profit)}</b>
               <span className="mfoot">
                 {costTot.gross > 0 ? `${pct(costTot.profit, costTot.gross)}% ของราคาป้าย · ` : ''}
-                คิดจาก {Math.round(costTot.coverage * 100)}% ของชิ้นที่ขาย
+                คิดจาก {Math.round(costTot.coverage * 100)}% ของชิ้นที่ขาย · หัก VAT ตีคืน{extra > 0 ? ` และ Ads/อื่นๆ ${Math.round(extra * 1000) / 10}%` : ''} แล้ว
               </span>
             </div>
           </>
         )}
       </div>
+      <ProfitSettings settings={profitSettings} platform={platform} />
 
       {view === 'daily' && Number(sum.loss_n) > 0 && (
         <div className="note note-danger">
@@ -559,7 +582,7 @@ export default async function MoneyPage({ searchParams }) {
                 const keep = pct(r.settlement, r.gross);
                 const c = hasCosts ? costMap[r.sku] : null;
                 const cost = c ? Number(c.cost) * (Number(r.qty) || 0) : null;
-                const profit = cost === null ? null : Number(r.settlement) - cost;
+                const profit = cost === null ? null : netProfit(r.settlement, cost, salesOf(r.gross, r.seller_discount));
                 const margin = profit === null ? null : pct(profit, r.gross);
                 return (
                   <tr key={r.tx_id + '-' + (r.sku || '')}>
@@ -655,8 +678,8 @@ export default async function MoneyPage({ searchParams }) {
           {Number(bySku.returns_n) > 0 && (
             <div className="note">
               <b>ไม่นับออเดอร์ที่ตีคืน {Number(bySku.returns_n).toLocaleString('en-US')} ใบ ({baht(bySku.returns)})</b>
-              {' '}— ตีคืนไม่ได้เงินค่าสินค้าแต่ยังโดนค่าส่งไป-กลับ ถ้านับรวม % จะดูแย่ทั้งที่ไม่เกี่ยวกับส่วนลด
-              ดูจำนวนตีคืนของแต่ละสินค้าได้ที่คอลัมน์ขวาสุด
+              {' '}ในช่องราคาป้าย ร้านลด โดนหัก เข้าจริง — ตีคืนไม่ได้เงินค่าสินค้าแต่ยังโดนค่าส่งไป-กลับ ถ้านับรวม % จะดูแย่ทั้งที่ไม่เกี่ยวกับส่วนลด
+              แต่<b>หักยอดนี้ออกจากกำไรแล้ว</b> · ดูจำนวนตีคืนของแต่ละสินค้าได้ที่คอลัมน์ขวาสุด
             </div>
           )}
 
@@ -727,6 +750,7 @@ export default async function MoneyPage({ searchParams }) {
                                 from={rangeFrom}
                                 to={rangeTo}
                                 platform={platform}
+                                extra={extra}
                               />
                             )
                             : <div className="sku">{s.sku || '(ไม่มีรหัส)'}</div>}
@@ -774,7 +798,7 @@ export default async function MoneyPage({ searchParams }) {
                         ? <span className={`badge ${profitTone(Math.round(s.margin * 100))}`}>{Math.round(s.margin * 100)}%</span>
                         : '—'}
                     </td>
-                    <td data-label="ตีคืน (ไม่นับรวม)" className="num">
+                    <td data-label="ตีคืน" className="num">
                       {Number(s.ret_orders)
                         ? <span className="sku">{s.ret_orders} ใบ<br />{baht(s.ret_settlement)}</span>
                         : '—'}
@@ -806,7 +830,8 @@ export default async function MoneyPage({ searchParams }) {
             ออเดอร์ที่มีหลายสินค้า (~6%) จึงปันตามราคาขาย ออเดอร์สินค้าเดียวได้ตัวเลขตรงเต็มจำนวน
             <br /><b>ทุน</b> — ทุนต่อชิ้นจากบิลรับของล่าสุดใน Seniorsoft (หักส่วนลดแล้ว ตามยอดในบิล)
             คูณจำนวนที่ขาย · <b>*</b> = ไม่มีบิลของรหัสนี้ตรงๆ ใช้ทุนของไซส์อื่นในรุ่นเดียวกันแทน
-            · กำไร = เข้าจริง − ทุน ยังไม่หักค่าแพ็ค ค่าแรง และยังไม่แยก VAT
+            · <b>กำไร</b> = (เข้าจริง + ยอดตีคืน − ทุน) ÷ 1.07 − ค่า Ads/ค่าแพ็ค ค่าแรง {Math.round(extra * 1000) / 10}% ของยอดขายหลังร้านลด
+            — ÷ 1.07 คือแยก VAT ที่ต้องส่งสรรพากรออก (ภาษีซื้อจากบิลรับของหักได้แล้ว เหลือจ่ายเฉพาะส่วนต่าง) · ตั้ง % ค่า Ads/อื่นๆ ที่กล่อง “หักจากกำไร” ด้านบน
             <br /><b>ส่วนลดนอกบิล</b> — SCS (รองเท้านักเรียน) ใช้ทุน = ราคาป้ายในบิล × 70%
             เพราะลดในบิล 20% แล้วมาลดเพิ่มนอกบิลอีกทีหลัง (ตั้งไว้ที่ supabase/021)
           </div>
