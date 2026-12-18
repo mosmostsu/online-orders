@@ -3,7 +3,7 @@
 //   GET                               { pending:[…ยังไม่มีเลขเอกสาร], docs:[{doc_no, rows, pieces, at}] 30 ใบล่าสุด }
 //   GET ?doc=IRPS…                    แถวของเอกสารนั้น
 //   GET ?lookup=รหัส                  ข้อมูลสินค้า (ชื่อ/คงเหลือ/ราคา/ทุน) ตอนยิง ยังไม่บันทึก
-//   POST { code, qty, by, note }      เพิ่ม (ชื่อ/รหัส Seniorsoft จาก lib/itemLookup · ทุนจาก os_costs ตามรหัสนั้น)
+//   POST { code, qty, by, note }      เพิ่ม (ชื่อ/รหัส Seniorsoft จาก lib/itemLookup · ทุนล่าสุดแบบหน้ากำไร lib/profit skuCosts)
 //   POST { id, qty?, cost?, note? }   แก้แถวที่ยังไม่มีเลขเอกสาร
 //   POST { id, remove:true }          ลบแถวที่ยังไม่มีเลขเอกสาร (ยิงผิด)
 //   POST { ids, mark:true }           จดว่าส่งไฟล์ Seniorsoft แล้ว (หน้าเว็บเรียกหลังบันทึกไฟล์)
@@ -13,6 +13,7 @@ import { NextResponse } from 'next/server';
 import { db } from '@/lib/supabase';
 import { normCode } from '@/lib/returns';
 import { lookupItem } from '@/lib/itemLookup';
+import { skuCosts } from '@/lib/profit';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,18 +29,20 @@ function fail(e) {
 }
 const bad = (error) => NextResponse.json({ ok: false, error }, { status: 400 });
 
-async function costOf(sb, ...codes) {
-  for (const code of codes.filter(Boolean)) {
-    const { data } = await sb.from('os_costs').select('unit_cost').eq('sku_key', code.toLowerCase()).maybeSingle();
-    const c = Number(data?.unit_cost);
-    if (c > 0) return Math.round(c * 100) / 100;
-  }
-  return null;
+// ทุนล่าสุดแบบเดียวกับหน้ากำไร (lib/profit skuCosts): บิลรับล่าสุดของรหัสนั้น (SCS = ราคาป้าย ×70%)
+// ไม่มีบิลตรงตัว → ทุนที่คิดไว้ใน os_sku_cost (ยืมไซส์/สีอื่นในรุ่น หักส่วนลดนอกบิล) ติดป้ายประมาณ
+async function costOf(...codes) {
+  const keys = codes.filter(Boolean).map((c) => String(c).toLowerCase());
+  if (!keys.length) return { cost: null, est: false };
+  const m = await skuCosts(keys);
+  for (const k of keys) if (m[k]) return { cost: Math.round(m[k].c * 100) / 100, est: m[k].est };
+  return { cost: null, est: false };
 }
 
 async function info(sb, code) {
   const item = await lookupItem(sb, code);
-  return { item, cost: await costOf(sb, item?.sku, code) };
+  const { cost, est } = await costOf(item?.sku, code);
+  return { item, cost, costEst: est };
 }
 
 export async function GET(req) {
@@ -122,10 +125,10 @@ export async function POST(req) {
     if (!code) return bad('ยิงรหัสก่อน');
     const qty = Math.floor(Number(b.qty) || 1);
     if (!(qty > 0)) return bad('จำนวนต้องมากกว่า 0');
-    const { item, cost } = await info(sb, code);
+    const { item, cost, costEst } = await info(sb, code);
     const row = {
       code, qty, cost, sku: item?.sku || null, name: item?.name || null,
-      note: String(b.note || '').trim() || null,
+      note: String(b.note || '').trim() || (costEst ? 'ทุนประมาณ (ยืมไซส์/สีอื่นในรุ่น)' : null),
       created_by: String(b.by || '').trim() || null,
     };
     const { data, error } = await sb.from(T).insert(row).select(COLS).single();

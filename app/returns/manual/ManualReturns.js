@@ -150,7 +150,7 @@ export default function ManualReturns() {
       </form>
 
       {peek ? (
-        <ItemCard title="กำลังพิมพ์" code={peek.code} item={peek.item} cost={peek.cost} loading={peek.loading} />
+        <ItemCard title="กำลังพิมพ์" code={peek.code} item={peek.item} cost={peek.cost} est={peek.costEst} loading={peek.loading} />
       ) : last ? (
         <ItemCard title="ยิงล่าสุด" code={last.code} item={last.name ? { sku: last.sku, name: last.name } : null} cost={last.cost} qty={last.qty} />
       ) : null}
@@ -216,7 +216,7 @@ export default function ManualReturns() {
 }
 
 // การ์ดข้อมูลสินค้าข้างช่องยิง — ชื่อ / รหัส Seniorsoft / คงเหลือใน ST / ราคา / ทุน
-function ItemCard({ title, code, item, cost, qty, loading }) {
+function ItemCard({ title, code, item, cost, est, qty, loading }) {
   return (
     <div className="note" style={{ margin: '0 0 12px' }}>
       <div className="sub">{title}: {code}{qty ? ` × ${qty}` : ''}</div>
@@ -228,7 +228,7 @@ function ItemCard({ title, code, item, cost, qty, loading }) {
               รหัส {item.sku}
               {item.qty != null && ` · คงเหลือ ST ${Number(item.qty).toLocaleString('en-US')}`}
               {item.price != null && ` · ราคา ${Number(item.price).toLocaleString('en-US')}`}
-              {` · ทุน ${cost > 0 ? cost : 'ไม่มี'}`}
+              {` · ทุน ${cost > 0 ? cost + (est ? ' (ประมาณ)' : '') : 'ไม่มี'}`}
             </div>
           </>
         ) : <div style={{ fontWeight: 700, color: '#b91c1c' }}>ไม่พบสินค้านี้ใน ST</div>}
