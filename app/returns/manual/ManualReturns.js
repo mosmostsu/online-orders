@@ -104,7 +104,7 @@ export default function ManualReturns() {
     if (!pending.length) return;
     setBusy(true);
     try {
-      const res = await saveToSync(`ตีคืน-ไม่มีออเดอร์-${stamp()}.txt`, new Blob([fileText(pending)], { type: 'text/plain' }));
+      const res = await saveToSync(`ของคืนรอเข้า-${stamp()}.txt`, new Blob([fileText(pending)], { type: 'text/plain' }));
       if (!res.cancelled) {
         await post({ ids: pending.map((r) => r.id), mark: true });
         setMsg(`บันทึกไฟล์แล้ว ${pending.length} แถว → ${res.where} · คีย์ใน Seniorsoft เสร็จแล้วใส่เลขเอกสารด้านล่าง`);
@@ -141,7 +141,7 @@ export default function ManualReturns() {
 
   return (
     <>
-      <form className="row retscan" onSubmit={add} style={{ justifyContent: 'flex-start', gap: 8, margin: '10px 0', flexWrap: 'wrap' }}>
+      <form className="row" onSubmit={add} style={{ justifyContent: 'flex-start', gap: 8, margin: '10px 0', flexWrap: 'wrap' }}>
         <input ref={inp} autoFocus value={code} onChange={(e) => setCode(e.target.value)} placeholder="ยิงบาร์โค้ด / รหัสสินค้า" style={{ minWidth: 260 }} />
         <input type="number" min="1" value={qty} onChange={(e) => setQty(e.target.value)} style={{ width: 70 }} title="จำนวน" />
         <input value={by} onChange={(e) => setBy(e.target.value)} placeholder="ชื่อคนยิง" style={{ width: 120 }} />

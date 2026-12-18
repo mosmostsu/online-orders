@@ -68,7 +68,7 @@ export default async function ReturnsPage({ searchParams }) {
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <Link className="btn" href="/returns/manual">ของคืนไม่มีออเดอร์ →</Link>
+          <Link className="btn retwait-btn" href="/returns/manual">📦 ของคืนรอเข้า →</Link>
           <SyncReturns />
         </div>
       </div>
