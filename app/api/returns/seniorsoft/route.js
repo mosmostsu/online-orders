@@ -27,6 +27,7 @@ function fail(e) {
 }
 
 // ทุนตามบิลรับล่าสุดต่อรหัส → { [รหัสตัวเล็ก]: ทุน }
+// ร้านเลือกเอง (18 ธ.ค. 69): ไม่มีบิลตรงตัว = เว้นว่าง ไม่ยืมทุนไซส์/สีอื่น ไม่ใช้สูตร SCS ×70% — กันใส่ทุนผิดเข้า Seniorsoft
 async function billCosts(sb, skus) {
   const want = [...new Set(skus.map((s) => s.toLowerCase()))];
   const out = {};

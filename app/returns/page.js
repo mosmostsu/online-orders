@@ -62,12 +62,15 @@ export default async function ReturnsPage({ searchParams }) {
       <Nav active="returns" />
       <div className="row">
         <div>
-          <h1>ของคืน</h1>
+          <h1>ของคืนออนไลน์</h1>
           <div className="sub">
             กล่องที่ขนส่งเอากลับมาร้าน 90 วันล่าสุด — ส่งไม่สำเร็จ/ตีกลับ + ลูกค้าขอคืน · ยิงรับตอนของมาถึง
           </div>
         </div>
-        <SyncReturns />
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <Link className="btn retwait-btn" href="/returns/manual">📦 ของคืนรอเข้า →</Link>
+          <SyncReturns />
+        </div>
       </div>
 
       {err && <div className="note note-danger"><b>อ่านข้อมูลไม่ได้</b><br />{err}<br />ถ้าเพิ่งเปิดใช้ ต้องรัน <code>supabase/069_returns.sql</code> ก่อน</div>}

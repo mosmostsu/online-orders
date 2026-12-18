@@ -1768,3 +1768,14 @@ table.returns td { font-size: 13px; }
 .sspreview-table thead, .sspreview-table tbody tr { display: table; width: 100%; table-layout: fixed; }
 
 .retscan-flash[data-tone="ok"] { background: #f0fdf4; color: #166534; }
+
+/* ของคืนรอเข้า (/returns/manual) — ของคืนที่ไม่อิงออเดอร์ ใช้สีม่วงทั้งหน้า ไม่ให้สับสนกับหน้าของคืนตามออเดอร์ (เขียว) */
+.retwait-btn { background: #7c3aed; border-color: #7c3aed; color: #fff; font-weight: 600; }
+.retwait-btn:hover { background: #6d28d9; }
+.retwait h1, .retwait h2 { color: #6d28d9; }
+.retwait > .row:first-of-type { border-left: 5px solid #7c3aed; padding-left: 12px; background: #f5f3ff; border-radius: 8px; }
+.retwait .note { background: #f5f3ff; border-color: #ddd6fe; }
+.retwait th { background: #f5f3ff; color: #6d28d9; }
+.retwait table { border-color: #ddd6fe; }
+.retwait .btn.primary, .retwait .btn.primary.ss { background: #7c3aed; border-color: #7c3aed; color: #fff; font-weight: 600; }
+.retwait .btn.primary:hover, .retwait .btn.primary.ss:hover { background: #6d28d9; }
