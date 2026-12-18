@@ -40,7 +40,22 @@ export default function ManualReturns() {
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(null);   // { doc_no, rows }
   const [folder, setFolder] = useState('');
+  const [peek, setPeek] = useState(null);   // ข้อมูลสินค้าของรหัสที่กำลังพิมพ์/ยิง { code, item, cost } | { code, loading }
+  const [last, setLast] = useState(null);   // แถวที่เพิ่งยิงเข้า (โชว์ข้อมูลใหญ่ ๆ ข้างช่องยิง)
   const inp = useRef(null);
+
+  // พิมพ์รหัสเอง → หยุดพิมพ์ครู่หนึ่งแล้วขึ้นข้อมูลให้ดูก่อนกดเพิ่ม (ปืนยิงกด Enter เร็ว ไปทางเพิ่มเลย)
+  useEffect(() => {
+    const c = code.trim();
+    if (c.length < 3) { setPeek(null); return; }
+    let stop = false;
+    const t = setTimeout(async () => {
+      setPeek({ code: c, loading: true });
+      try { const j = await call({}, '?lookup=' + encodeURIComponent(c)); if (!stop) setPeek(j); }
+      catch { if (!stop) setPeek(null); }
+    }, 400);
+    return () => { stop = true; clearTimeout(t); };
+  }, [code]);
 
   async function load() {
     try {
@@ -64,9 +79,10 @@ export default function ManualReturns() {
       if (by) localStorage.setItem(NAME_KEY, by);
       const j = await post({ code: c, qty, by });
       setPending((p) => [...p, j.row]);
-      setMsg(`เพิ่ม ${j.row.code} × ${j.row.qty}${j.row.cost ? '' : ' · ไม่เจอทุน ใส่เองได้'}`);
-      beep('ok');
-      setCode(''); setQty(1);
+      setLast(j.row);
+      setMsg(j.row.name ? '' : 'ไม่พบสินค้านี้ใน ST — เพิ่มไว้แล้ว เช็ครหัสอีกที');
+      beep(j.row.name ? 'ok' : 'err');
+      setCode(''); setQty(1); setPeek(null);
     } catch (e2) { setMsg('เพิ่มไม่สำเร็จ: ' + e2.message); beep('err'); }
     setBusy(false);
     inp.current?.focus();
@@ -133,13 +149,20 @@ export default function ManualReturns() {
         {msg && <span className="sub">{msg}</span>}
       </form>
 
+      {peek ? (
+        <ItemCard title="กำลังพิมพ์" code={peek.code} item={peek.item} cost={peek.cost} loading={peek.loading} />
+      ) : last ? (
+        <ItemCard title="ยิงล่าสุด" code={last.code} item={last.name ? { sku: last.sku, name: last.name } : null} cost={last.cost} qty={last.qty} />
+      ) : null}
+
       <h2>รอเข้า Seniorsoft <span className="sub">{pending.length} แถว · {pieces} ชิ้น{noCost ? ` · ไม่มีทุน ${noCost}` : ''}</span></h2>
       <table className="orders returns">
-        <thead><tr><th>รหัส</th><th className="r">จำนวน</th><th className="r">ทุน</th><th>หมายเหตุ</th><th>ยิงเมื่อ</th><th>ไฟล์</th><th /></tr></thead>
+        <thead><tr><th>รหัส / สินค้า</th><th className="r">จำนวน</th><th className="r">ทุน</th><th>หมายเหตุ</th><th>ยิงเมื่อ</th><th>ไฟล์</th><th /></tr></thead>
         <tbody>
           {pending.map((r) => (
             <tr key={r.id}>
-              <td><b>{r.code}</b></td>
+              <td><b>{r.code}</b>{r.sku && r.sku.toUpperCase() !== r.code.toUpperCase() ? <span className="sub"> · {r.sku}</span> : null}
+                <div className="sub">{r.name || '⚠️ ไม่พบใน ST'}</div></td>
               <td className="num"><input type="number" min="1" defaultValue={r.qty} style={{ width: 60 }} onBlur={(e) => Number(e.target.value) !== r.qty && edit(r, { qty: e.target.value })} /></td>
               <td className="num"><input defaultValue={r.cost ?? ''} placeholder="—" style={{ width: 80 }} onBlur={(e) => e.target.value !== String(r.cost ?? '') && edit(r, { cost: e.target.value })} /></td>
               <td><input defaultValue={r.note || ''} style={{ width: 160 }} onBlur={(e) => e.target.value !== (r.note || '') && edit(r, { note: e.target.value })} /></td>
@@ -176,7 +199,7 @@ export default function ManualReturns() {
                     <table className="sspreview-table">
                       <tbody>
                         {open.rows.map((r) => (
-                          <tr key={r.id}><td>{r.code}</td><td className="num">{r.qty}</td><td className="num">{r.cost ?? '—'}</td><td className="sub">{r.note || ''}</td></tr>
+                          <tr key={r.id}><td>{r.code}<div className="sub">{r.name || ''}</div></td><td className="num">{r.qty}</td><td className="num">{r.cost ?? '—'}</td><td className="sub">{r.note || ''}</td></tr>
                         ))}
                       </tbody>
                     </table>
@@ -189,5 +212,26 @@ export default function ManualReturns() {
         </tbody>
       </table>
     </>
+  );
+}
+
+// การ์ดข้อมูลสินค้าข้างช่องยิง — ชื่อ / รหัส Seniorsoft / คงเหลือใน ST / ราคา / ทุน
+function ItemCard({ title, code, item, cost, qty, loading }) {
+  return (
+    <div className="note" style={{ margin: '0 0 12px' }}>
+      <div className="sub">{title}: {code}{qty ? ` × ${qty}` : ''}</div>
+      {loading ? <div className="sub">กำลังหา…</div>
+        : item?.name ? (
+          <>
+            <div style={{ fontSize: 16, fontWeight: 700 }}>{item.name}</div>
+            <div className="sub">
+              รหัส {item.sku}
+              {item.qty != null && ` · คงเหลือ ST ${Number(item.qty).toLocaleString('en-US')}`}
+              {item.price != null && ` · ราคา ${Number(item.price).toLocaleString('en-US')}`}
+              {` · ทุน ${cost > 0 ? cost : 'ไม่มี'}`}
+            </div>
+          </>
+        ) : <div style={{ fontWeight: 700, color: '#b91c1c' }}>ไม่พบสินค้านี้ใน ST</div>}
+    </div>
   );
 }

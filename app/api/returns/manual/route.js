@@ -2,7 +2,8 @@
 // ของกลับมาร้านแต่จับคู่ออเดอร์ไม่ได้ → ยิงบาร์โค้ดสินค้า → ทำไฟล์ Seniorsoft → คีย์เสร็จจดเลขเอกสาร IRPS
 //   GET                               { pending:[…ยังไม่มีเลขเอกสาร], docs:[{doc_no, rows, pieces, at}] 30 ใบล่าสุด }
 //   GET ?doc=IRPS…                    แถวของเอกสารนั้น
-//   POST { code, qty, by, note }      เพิ่ม (ทุนเติมจาก os_costs ถ้ารหัสตรงบิลรับ)
+//   GET ?lookup=รหัส                  ข้อมูลสินค้า (ชื่อ/คงเหลือ/ราคา/ทุน) ตอนยิง ยังไม่บันทึก
+//   POST { code, qty, by, note }      เพิ่ม (ชื่อ/รหัส Seniorsoft จาก lib/itemLookup · ทุนจาก os_costs ตามรหัสนั้น)
 //   POST { id, qty?, cost?, note? }   แก้แถวที่ยังไม่มีเลขเอกสาร
 //   POST { id, remove:true }          ลบแถวที่ยังไม่มีเลขเอกสาร (ยิงผิด)
 //   POST { ids, mark:true }           จดว่าส่งไฟล์ Seniorsoft แล้ว (หน้าเว็บเรียกหลังบันทึกไฟล์)
@@ -11,10 +12,11 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/supabase';
 import { normCode } from '@/lib/returns';
+import { lookupItem } from '@/lib/itemLookup';
 
 export const dynamic = 'force-dynamic';
 
-const COLS = 'id, code, qty, cost, note, created_at, created_by, ss_at, doc_no';
+const COLS = 'id, code, sku, name, qty, cost, note, created_at, created_by, ss_at, doc_no';
 const T = 'os_returns_manual';
 
 function fail(e) {
@@ -26,16 +28,27 @@ function fail(e) {
 }
 const bad = (error) => NextResponse.json({ ok: false, error }, { status: 400 });
 
-async function costOf(sb, code) {
-  const { data } = await sb.from('os_costs').select('unit_cost').eq('sku_key', code.toLowerCase()).maybeSingle();
-  const c = Number(data?.unit_cost);
-  return c > 0 ? Math.round(c * 100) / 100 : null;
+async function costOf(sb, ...codes) {
+  for (const code of codes.filter(Boolean)) {
+    const { data } = await sb.from('os_costs').select('unit_cost').eq('sku_key', code.toLowerCase()).maybeSingle();
+    const c = Number(data?.unit_cost);
+    if (c > 0) return Math.round(c * 100) / 100;
+  }
+  return null;
+}
+
+async function info(sb, code) {
+  const item = await lookupItem(sb, code);
+  return { item, cost: await costOf(sb, item?.sku, code) };
 }
 
 export async function GET(req) {
   try {
     const sb = db();
-    const doc = new URL(req.url).searchParams.get('doc');
+    const sp = new URL(req.url).searchParams;
+    const lk = normCode(sp.get('lookup'));
+    if (lk) return NextResponse.json({ ok: true, code: lk, ...(await info(sb, lk)) });
+    const doc = sp.get('doc');
     if (doc) {
       const { data, error } = await sb.from(T).select(COLS).eq('doc_no', doc).order('id');
       if (error) throw new Error(error.message);
@@ -109,8 +122,9 @@ export async function POST(req) {
     if (!code) return bad('ยิงรหัสก่อน');
     const qty = Math.floor(Number(b.qty) || 1);
     if (!(qty > 0)) return bad('จำนวนต้องมากกว่า 0');
+    const { item, cost } = await info(sb, code);
     const row = {
-      code, qty, cost: await costOf(sb, code),
+      code, qty, cost, sku: item?.sku || null, name: item?.name || null,
       note: String(b.note || '').trim() || null,
       created_by: String(b.by || '').trim() || null,
     };
