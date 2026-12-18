@@ -152,7 +152,7 @@ export default function ManualReturns() {
       {peek ? (
         <ItemCard title="กำลังพิมพ์" code={peek.code} item={peek.item} cost={peek.cost} est={peek.costEst} loading={peek.loading} />
       ) : last ? (
-        <ItemCard title="ยิงล่าสุด" code={last.code} item={last.name ? { sku: last.sku, name: last.name } : null} cost={last.cost} qty={last.qty} />
+        <ItemCard title="ยิงล่าสุด" code={last.code} item={last.name ? { sku: last.sku, name: last.name, image: last.image } : null} cost={last.cost} qty={last.qty} />
       ) : null}
 
       <h2>รอเข้า Seniorsoft <span className="sub">{pending.length} แถว · {pieces} ชิ้น{noCost ? ` · ไม่มีทุน ${noCost}` : ''}</span></h2>
@@ -161,8 +161,8 @@ export default function ManualReturns() {
         <tbody>
           {pending.map((r) => (
             <tr key={r.id}>
-              <td><b>{r.code}</b>{r.sku && r.sku.toUpperCase() !== r.code.toUpperCase() ? <span className="sub"> · {r.sku}</span> : null}
-                <div className="sub">{r.name || '⚠️ ไม่พบใน ST'}</div></td>
+              <td style={{ display: 'flex', gap: 8 }}><Thumb src={r.image} size={44} /><div><b>{r.code}</b>{r.sku && r.sku.toUpperCase() !== r.code.toUpperCase() ? <span className="sub"> · {r.sku}</span> : null}
+                <div className="sub">{r.name || '⚠️ ไม่พบใน ST'}</div></div></td>
               <td className="num"><input type="number" min="1" defaultValue={r.qty} style={{ width: 60 }} onBlur={(e) => Number(e.target.value) !== r.qty && edit(r, { qty: e.target.value })} /></td>
               <td className="num"><input defaultValue={r.cost ?? ''} placeholder="—" style={{ width: 80 }} onBlur={(e) => e.target.value !== String(r.cost ?? '') && edit(r, { cost: e.target.value })} /></td>
               <td><input defaultValue={r.note || ''} style={{ width: 160 }} onBlur={(e) => e.target.value !== (r.note || '') && edit(r, { note: e.target.value })} /></td>
@@ -199,7 +199,7 @@ export default function ManualReturns() {
                     <table className="sspreview-table">
                       <tbody>
                         {open.rows.map((r) => (
-                          <tr key={r.id}><td>{r.code}<div className="sub">{r.name || ''}</div></td><td className="num">{r.qty}</td><td className="num">{r.cost ?? '—'}</td><td className="sub">{r.note || ''}</td></tr>
+                          <tr key={r.id}><td style={{ display: 'flex', gap: 8 }}><Thumb src={r.image} size={36} /><div>{r.code}<div className="sub">{r.name || ''}</div></div></td><td className="num">{r.qty}</td><td className="num">{r.cost ?? '—'}</td><td className="sub">{r.note || ''}</td></tr>
                         ))}
                       </tbody>
                     </table>
@@ -218,7 +218,9 @@ export default function ManualReturns() {
 // การ์ดข้อมูลสินค้าข้างช่องยิง — ชื่อ / รหัส Seniorsoft / คงเหลือใน ST / ราคา / ทุน
 function ItemCard({ title, code, item, cost, est, qty, loading }) {
   return (
-    <div className="note" style={{ margin: '0 0 12px' }}>
+    <div className="note" style={{ margin: '0 0 12px', display: 'flex', gap: 12, alignItems: 'center' }}>
+      {!loading && item?.name && <Thumb src={item.image} size={96} />}
+      <div>
       <div className="sub">{title}: {code}{qty ? ` × ${qty}` : ''}</div>
       {loading ? <div className="sub">กำลังหา…</div>
         : item?.name ? (
@@ -232,6 +234,14 @@ function ItemCard({ title, code, item, cost, est, qty, loading }) {
             </div>
           </>
         ) : <div style={{ fontWeight: 700, color: '#b91c1c' }}>ไม่พบสินค้านี้ใน ST</div>}
+      </div>
     </div>
   );
+}
+
+// รูปย่อ — ไม่มีรูปเป็นกรอบว่าง ให้แถวสูงเท่ากัน · กดเปิดรูปเต็ม
+function Thumb({ src, size }) {
+  const box = { width: size, height: size, borderRadius: 8, border: '1px solid #ddd6fe', background: '#f5f3ff', flex: 'none', objectFit: 'cover' };
+  if (!src) return <div style={box} title="ไม่มีรูป" />;
+  return <a href={src} target="_blank" rel="noreferrer"><img src={src} alt="" loading="lazy" style={box} /></a>;
 }

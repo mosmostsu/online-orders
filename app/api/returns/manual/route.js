@@ -12,7 +12,7 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/supabase';
 import { normCode } from '@/lib/returns';
-import { lookupItem } from '@/lib/itemLookup';
+import { lookupItem, skuImages } from '@/lib/itemLookup';
 import { skuCosts } from '@/lib/profit';
 
 export const dynamic = 'force-dynamic';
@@ -39,10 +39,18 @@ async function costOf(...codes) {
   return { cost: null, est: false };
 }
 
+// ติดรูปให้แต่ละแถว (หาจากรหัส Seniorsoft ก่อน แล้วค่อยรหัสที่ยิง) — ไม่เจอรูปก็ไม่เป็นไร
+async function withImages(sb, rows) {
+  const imgs = await skuImages(sb, rows.flatMap((r) => [r.sku, r.code])).catch(() => ({}));
+  const pick = (r) => imgs[String(r.sku || '').toLowerCase()] || imgs[String(r.code || '').toLowerCase()] || null;
+  return rows.map((r) => ({ ...r, image: pick(r) }));
+}
+
 async function info(sb, code) {
   const item = await lookupItem(sb, code);
   const { cost, est } = await costOf(item?.sku, code);
-  return { item, cost, costEst: est };
+  const image = item ? (await withImages(sb, [{ sku: item.sku, code }]))[0].image : null;
+  return { item: item ? { ...item, image } : null, cost, costEst: est };
 }
 
 export async function GET(req) {
@@ -55,7 +63,7 @@ export async function GET(req) {
     if (doc) {
       const { data, error } = await sb.from(T).select(COLS).eq('doc_no', doc).order('id');
       if (error) throw new Error(error.message);
-      return NextResponse.json({ ok: true, rows: data || [] });
+      return NextResponse.json({ ok: true, rows: await withImages(sb, data || []) });
     }
     const { data: pending, error } = await sb.from(T).select(COLS).is('doc_no', null).order('id').limit(2000);
     if (error) throw new Error(error.message);
@@ -68,7 +76,7 @@ export async function GET(req) {
       d.rows += 1; d.pieces += r.qty;
       m.set(r.doc_no, d);
     }
-    return NextResponse.json({ ok: true, pending: pending || [], docs: [...m.values()].slice(0, 30) });
+    return NextResponse.json({ ok: true, pending: await withImages(sb, pending || []), docs: [...m.values()].slice(0, 30) });
   } catch (e) { return fail(e); }
 }
 
@@ -118,7 +126,7 @@ export async function POST(req) {
       if (b.note !== undefined) patch.note = String(b.note || '').trim() || null;
       const { data, error } = await sb.from(T).update(patch).eq('id', id).is('doc_no', null).select(COLS).maybeSingle();
       if (error) throw new Error(error.message);
-      return NextResponse.json({ ok: true, row: data });
+      return NextResponse.json({ ok: true, row: data && (await withImages(sb, [data]))[0] });
     }
 
     const code = normCode(b.code);
@@ -133,6 +141,6 @@ export async function POST(req) {
     };
     const { data, error } = await sb.from(T).insert(row).select(COLS).single();
     if (error) throw new Error(error.message);
-    return NextResponse.json({ ok: true, row: data });
+    return NextResponse.json({ ok: true, row: { ...data, image: item?.image || null } });
   } catch (e) { return fail(e); }
 }

@@ -15,7 +15,7 @@ export default function ManualReturnsPage() {
           <h1>📦 ของคืนรอเข้า</h1>
           <div className="sub">
             ของที่กลับมาร้านแต่ไม่รู้ว่าออเดอร์ไหน — ยิงบาร์โค้ดสินค้า → ทำไฟล์ Seniorsoft → คีย์เสร็จใส่เลขเอกสาร IRPS ·{' '}
-            <Link href="/returns">← กลับหน้าของคืน</Link>
+            <Link href="/returns">← กลับหน้าของคืนออนไลน์</Link>
           </div>
         </div>
       </div>
