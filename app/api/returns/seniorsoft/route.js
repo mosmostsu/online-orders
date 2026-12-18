@@ -1,5 +1,5 @@
 // ไฟล์นำเข้า Seniorsoft จากของคืนที่รับแล้ว — "รหัส<TAB>จำนวน<TAB>ทุน" (ดู lib/returns seniorsoftLines)
-// ทุน = ทุนล่าสุดแบบเดียวกับหน้ากำไร (บิลรับล่าสุด · ไม่มีบิลตรงตัวยืมทุนในรุ่น) · หาไม่ได้เว้นว่าง
+// ทุน = ทุนต่อชิ้นตามบิลรับล่าสุด (os_costs จากไฟล์ R04.201) · รหัสที่ไม่เคยมีบิลเว้นว่าง
 // แยกไฟล์ตามประเภท: ยกเลิกก่อนขนส่งรับ → "ยกเลิก-…" · ตีกลับ/ลูกค้าคืน → "ตีคืน-…" (lib/returns ssPrefix)
 //   GET                            กล่องที่รับแล้วแต่ยังไม่เคยส่งไฟล์ (ss_at ว่าง) → { boxes, files:[{ prefix, ids, rows, pieces, noSku, text }] }
 //   POST { ids }                   ทำไฟล์จากกล่องที่ติ๊ก/ยิงเลือก (ส่งไปแล้วก็ทำซ้ำได้ เผื่อไฟล์หาย)
@@ -13,7 +13,6 @@ import { NextResponse } from 'next/server';
 import { db } from '@/lib/supabase';
 import { seniorsoftLines, toSeniorsoft, ssPrefix, withCosts, isSsSkip, ssSkipNote, ssUnskipNote } from '@/lib/returns';
 import { refreshCancelled } from '@/lib/returnsSync';
-import { skuCosts } from '@/lib/profit';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,11 +26,17 @@ function fail(e) {
   return NextResponse.json({ ok: false, error: msg }, { status: 500 });
 }
 
-// ทุนล่าสุดแบบเดียวกับหน้ากำไร (lib/profit skuCosts) → { [รหัสตัวเล็ก]: ทุน }
-// บิลรับล่าสุดของรหัสนั้น (SCS = ราคาป้าย ×70%) · ไม่มีบิลตรงตัว = ทุนที่คิดไว้ใน os_sku_cost (ยืมไซส์/สีอื่นในรุ่น)
+// ทุนตามบิลรับล่าสุดต่อรหัส → { [รหัสตัวเล็ก]: ทุน }
+// ร้านเลือกเอง (18 ธ.ค. 69): ไม่มีบิลตรงตัว = เว้นว่าง ไม่ยืมทุนไซส์/สีอื่น ไม่ใช้สูตร SCS ×70% — กันใส่ทุนผิดเข้า Seniorsoft
 async function billCosts(sb, skus) {
-  const m = await skuCosts(skus);
-  return Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v.c]));
+  const want = [...new Set(skus.map((s) => s.toLowerCase()))];
+  const out = {};
+  for (let i = 0; i < want.length; i += 200) {
+    const { data, error } = await sb.from('os_costs').select('sku_key, unit_cost').in('sku_key', want.slice(i, i + 200));
+    if (error) throw new Error(error.message);
+    for (const x of data || []) out[x.sku_key] = Number(x.unit_cost);
+  }
+  return out;
 }
 
 async function pack(sb, boxes) {
