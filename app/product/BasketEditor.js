@@ -280,6 +280,33 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
     finally { setBusy(false); }
   }
 
+  // ── ตั้งคลังตาม ST — ตะกร้าที่เพิ่งเปิดกลับมา ไม่ต้องรอ Colab รอบถัดไป ──
+  //   คลัง = ST ล่าสุด − ออเดอร์หลังเวลาไฟล์ ST (สูตรเดียวกับตัดคลังอัตโนมัติ) · รหัสที่ไม่อยู่ใน ST ไม่แตะ
+  async function stockFromSt() {
+    const ms = (plan.models || []).filter((m) => m.model_id);
+    if (!ms.length) return;
+    if (!window.confirm(`ตั้งคลังทุกตัวเลือกใน ${label} ${shop} ตาม ST ล่าสุด?\n\n${ms.length} ตัวเลือก · คลัง = ST − ออเดอร์หลังเวลาไฟล์ ST\nตัวเลือกที่รหัสไม่อยู่ใน ST ไม่แตะ · ราคา โปร และรหัส SKU ไม่เปลี่ยน`)) return;
+    setBusy(true); setMsg(null);
+    const failed = []; const notInSt = []; let n = 0;
+    try {
+      for (let i = 0; i < ms.length; i += 200) {
+        const models = ms.slice(i, i + 200).map((m) => ({ model_id: String(m.model_id), sku: m.sku || '' }));
+        const res = await fetch(`/api/basket/${platform}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'stock-st', shop, itemId, models }) });
+        const j = await res.json().catch(() => ({ ok: false, error: `เซิร์ฟเวอร์ตอบ ${res.status}` }));
+        if (!Array.isArray(j.results)) throw new Error(j.error || 'ไม่ได้ผลตอบกลับ');
+        failed.push(...j.results.filter((r) => r.error));
+        notInSt.push(...(j.notInSt || []));
+        n += Object.keys(j.set || {}).length;
+      }
+      const extra = notInSt.length ? ` · ไม่อยู่ใน ST ${notInSt.length} ตัว (ไม่แตะ)` : '';
+      setMsg(failed.length
+        ? { ok: false, text: `ตั้งคลังตาม ST ไม่ติด ${failed.length} ตัวเลือก: ${failed[0].error}${extra}` }
+        : { ok: true, text: `✓ ตั้งคลังตาม ST แล้ว ${n} ตัวเลือก${extra}` });
+      router.refresh();
+    } catch (e) { setMsg({ ok: false, text: `ตั้งคลังตาม ST ไม่สำเร็จ: ${e.message}` }); }
+    finally { setBusy(false); }
+  }
+
   // ── จัดการตัวเลือกเดิม ──
   const startShape = () => {
     setShape({ tiers: tiers.map((t) => ({ name: t.name, options: t.options.map((o, i) => ({ from: i, text: o.text, del: false })) })), del: [] });
@@ -427,6 +454,10 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
               {plan.hasModel && !shape && (
                 <button type="button" className="btn" onClick={zeroStock} disabled={busy || dirty || !inStock.length}
                   title={inStock.length ? 'ตั้งคลังทุกตัวเลือกที่ยังมีของเป็น 0 (ใช้แทนปิดขาย เช่น ตะกร้าติดแคมเปญ)' : 'ทุกตัวเลือกคลังเป็น 0 แล้ว'}>ตั้งคลัง 0 ทั้งตะกร้า</button>
+              )}
+              {plan.hasModel && !shape && (
+                <button type="button" className="btn" onClick={stockFromSt} disabled={busy || dirty}
+                  title="ตั้งคลังทุกตัวเลือกตาม ST ล่าสุด − ออเดอร์หลังเวลาไฟล์ ST (เช่น ตะกร้าที่เพิ่งเปิดกลับมา) · รหัสที่ไม่อยู่ใน ST ไม่แตะ">ตั้งคลังตาม ST</button>
               )}
               <button type="button" className="btn dark" onClick={save} disabled={!canSave}>{busy ? 'กำลังอัปเดต…' : 'อัปเดตข้อมูลการขาย'}</button>
             </div>
