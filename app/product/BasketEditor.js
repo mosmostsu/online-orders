@@ -257,13 +257,14 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
 
   // ── ตั้งคลัง 0 ทั้งตะกร้า — ตะกร้าที่ปิดขายไม่ได้ (ติดแคมเปญ) ใช้แทนการปิด ──
   //   ไฟล์ ST รอบใหม่ Colab ตั้งตัวเลขจริงทับ ต้องกดซ้ำหลังทุกรอบ · ไม่แตะราคา/โปร/รหัส SKU
+  //   ตั้ง 0 ทีละสี / ทีละตัวเลือกได้ด้วย (ปุ่มในช่องสีกับช่องคลัง) — ตะกร้าที่รวมหลายสี เช่น ของยังไม่เข้าร้านแค่สีเดียว
   const inStock = (plan.models || []).filter((m) => Number(m.stock) > 0);
-  async function zeroStock() {
-    if (!inStock.length) return;
-    const total = inStock.reduce((n, m) => n + Number(m.stock), 0);
-    if (!window.confirm(`ตั้งคลังเป็น 0 ใน ${label} ${shop}?\n\n${inStock.length} ตัวเลือกที่ยังมีของ (รวม ${total} ชิ้น) → 0\nราคา โปร และรหัส SKU ไม่เปลี่ยน\n\nไฟล์ ST รอบใหม่จะตั้งตัวเลขจริงทับ ต้องกดซ้ำหลังทุกรอบ`)) return;
+  async function zeroStock(list = inStock, what = 'ทั้งตะกร้า') {
+    if (!list.length) return;
+    const total = list.reduce((n, m) => n + Number(m.stock), 0);
+    if (!window.confirm(`ตั้งคลังเป็น 0 (${what}) ใน ${label} ${shop}?\n\n${list.length} ตัวเลือกที่ยังมีของ (รวม ${total} ชิ้น) → 0\nตัวเลือกอื่นในตะกร้าไม่แตะ · ราคา โปร และรหัส SKU ไม่เปลี่ยน\n\nไฟล์ ST รอบใหม่จะตั้งตัวเลขจริงทับ ต้องกดซ้ำหลังทุกรอบ`)) return;
     setBusy(true); setMsg(null);
-    const ids = inStock.map((m) => String(m.model_id));
+    const ids = list.map((m) => String(m.model_id));
     const failed = [];
     try {
       for (let i = 0; i < ids.length; i += 200) {   // API รับครั้งละไม่เกิน 200
@@ -373,18 +374,31 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
   });
   const oldSpan = spans(oldRows, (m) => m.tier_index[colorTier]);
   const newSpan = spans(newRows, (r) => r.opts[colorTier].text);
-  const colorCell = (text, n, extra = null) => (
+  const colorCell = (text, n, extra = null, action = null) => (
     <td rowSpan={n} className="ecolor">
       <span className="ecolor-in">
         {colorImg.get(text) ? <img src={colorImg.get(text)} alt="" loading="lazy" /> : null}
         <span>{text}{extra}</span>
       </span>
+      {action}
     </td>
   );
   // เรียงแบบ Shopee: ลบ? · ชั้นตัวเลือก (สีกว้างกว่า) · ราคา · ราคาพิเศษ · คลัง · ST · เลข SKU (ได้ที่เหลือ)
   const colW = [...(shape ? [40] : []), ...cols.map((ti) => (ti === colorTier ? 120 : 84)), 100, 90, 64, 52, null];
   const colorNames = colorTier >= 0 ? all[colorTier].map((o) => o.text) : [];
   const dirty = nNewOpt > 0 || rows.length > 0 || edits.length > 0;
+  // ปุ่มตั้งคลัง 0 เฉพาะสี / เฉพาะตัวเลือก — กดได้ตอนไม่ได้แก้อะไรค้าง (เหมือนปุ่มทั้งตะกร้า)
+  const canZero = plan.hasModel && !shape && !busy && !dirty;
+  const zeroColorBtn = (m) => {
+    if (!canZero || colorTier < 0) return null;
+    const list = oldRows.filter((x) => x.tier_index[colorTier] === m.tier_index[colorTier] && Number(x.stock) > 0);
+    if (!list.length) return null;
+    const name = optText(m, colorTier);
+    return (
+      <div><button type="button" className="linkbtn link" style={{ fontSize: 12 }} onClick={() => zeroStock(list, `สี ${name}`)}
+        title={`ตั้งคลังทุกไซส์ของสี ${name} ที่ยังมีของเป็น 0 สีอื่นไม่แตะ`}>ตั้งคลัง 0 สีนี้</button></div>
+    );
+  };
   const problems = [
     noImg > 0 && `ยังไม่ได้เลือกรูป ${noImg} สี`,
     badRows > 0 && `ราคา/สต็อกไม่ถูก ${badRows} แถว`,
@@ -425,7 +439,7 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
               {rows.length > 0 && withImg && <span className="sku">+ รูปที่ยังไม่บันทึก ({withImg.text}) ส่งไปพร้อมกัน</span>}
               {rows.length > 0 && imgPending && !withImg && <span className="danger">TikTok: บันทึกรูปตัวเลือกสีเดิมแยกก่อน</span>}
               {plan.hasModel && !shape && (
-                <button type="button" className="btn" onClick={zeroStock} disabled={busy || dirty || !inStock.length}
+                <button type="button" className="btn" onClick={() => zeroStock()} disabled={busy || dirty || !inStock.length}
                   title={inStock.length ? 'ตั้งคลังทุกตัวเลือกที่ยังมีของเป็น 0 (ใช้แทนปิดขาย เช่น ตะกร้าติดแคมเปญ)' : 'ทุกตัวเลือกคลังเป็น 0 แล้ว'}>ตั้งคลัง 0 ทั้งตะกร้า</button>
               )}
               <button type="button" className="btn dark" onClick={save} disabled={!canSave}>{busy ? 'กำลังอัปเดต…' : 'อัปเดตข้อมูลการขาย'}</button>
@@ -631,7 +645,7 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
                                 const so = shape ? shapeOpt(ti, m.tier_index[ti]) : null;
                                 const txt = so ? so.text.trim() : optText(m, ti);
                                 const was = so && txt !== optText(m, ti) ? <span className="sku"> (เดิม {optText(m, ti)})</span> : null;
-                                if (ti === colorTier) return oldSpan[ri] ? <Fragment key={ti}>{colorCell(optText(m, ti), oldSpan[ri], was && <> → {txt}</>)}</Fragment> : null;
+                                if (ti === colorTier) return oldSpan[ri] ? <Fragment key={ti}>{colorCell(optText(m, ti), oldSpan[ri], was && <> → {txt}</>, zeroColorBtn(m))}</Fragment> : null;
                                 return <td key={ti} className="c">{txt}{was}</td>;
                               })}
                               <td className="num">
@@ -639,7 +653,13 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
                                   title={priceCh ? `เดิม: ${baht(m.price)}` : ''} onChange={(ev) => setE(m.model_id, 'price', ev.target.value.replace(/[^\d.]/g, ''))} />
                               </td>
                               <td className="num">{promoOf[m.model_id] ? <span className="promo">{baht(promoOf[m.model_id])}</span> : <span className="sku">—</span>}</td>
-                              <td className={'num ' + (Number(m.stock) === 0 ? 'danger' : '')}>{Number(m.stock) === 0 ? 'หมด' : m.stock ?? '—'}</td>
+                              <td className={'num ' + (Number(m.stock) === 0 ? 'danger' : '')}>
+                                {Number(m.stock) === 0 ? 'หมด' : m.stock ?? '—'}
+                                {canZero && Number(m.stock) > 0 && (
+                                  <div><button type="button" className="linkbtn link" style={{ fontSize: 11 }}
+                                    onClick={() => zeroStock([m], `${cols.map((ti) => optText(m, ti)).join(' / ')}`)} title="ตั้งคลังตัวเลือกนี้เป็น 0">ตั้ง 0</button></div>
+                                )}
+                              </td>
                               <td className="num sku">{sOk ? sOk.qty : skuCh && sku.trim() ? <span className="danger" title="ไม่เจอรหัสนี้ใน ST">✕</span> : '—'}</td>
                               <td>
                                 {skuEditable
