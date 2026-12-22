@@ -62,7 +62,7 @@ export async function POST(req) {
           r.order.platform_updated_at = evAt;
         }
       }
-      await upsertOrders(records);
+      await upsertOrders(records, { watchScans: true });
       // ของหมดแล้วต้องตั้งคลัง 0 ร้านอื่นก่อนมีคนกดซื้อซ้ำ — ทำก่อนแจ้งเตือน
       try { await autoZeroFromOrders(records); } catch (e) { console.error('ตัดคลังอัตโนมัติไม่สำเร็จ:', e.message); }
       const { notifyRisky } = await import('@/app/api/notify/risky/route');
