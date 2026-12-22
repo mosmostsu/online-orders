@@ -255,9 +255,10 @@ async function waitUpload(tabId, afterId, shopId) {
 //   GET  /api/v3/order/get_forder_logistics?order_id=   ctime = เวลากดจัดส่ง · actual_pickup_time = ขนส่งรับ
 // (พิสูจน์ 2026-11-26 ร้าน MVP: ctime ของใบที่กดส่งพร้อมกันเท่ากันทุกใบ 12:12 — ตรงกับรอบที่กดจริง)
 // ส่งเข้า POST /api/mvp/orders ของ order-sync → os_orders ตารางเดียวกับร้านที่มี API
-const ORDERS_MAX_AGE_D = 7;   // แท็บกำลังส่ง/สำเร็จ/ยกเลิก เอาแค่ใบที่สั่งไม่เกิน 7 วัน (ไว้ปิดสถานะใบเก่าในระบบ)
+const ORDERS_MAX_AGE_D = 15;  // แท็บกำลังส่ง/สำเร็จ/ยกเลิก เอาแค่ใบที่สั่งไม่เกิน 15 วัน (ไว้ปิดสถานะใบเก่าในระบบ)
+const ORDERS_RECENT_MAX_PAGES = 10;   // แท็บพวกนั้นอ่านต่อหน้าละ 40 ใบ จนเจอหน้าที่ทุกใบเก่าเกินกำหนด (ไม่เกิน 10 หน้า)
 
-async function pageOrders(shopId, maxAgeDays) {
+async function pageOrders(shopId, maxAgeDays, recentMaxPages) {
   const cds = (document.cookie.match(/(?:^|;\s*)SPC_CDS=([^;]+)/) || [])[1];
   if (!cds) return { error: 'ไม่พบคุกกี้ SPC_CDS — ล็อกอิน Seller Center ใหม่' };
   const q = `SPC_CDS=${cds}&SPC_CDS_VER=2`;
@@ -269,7 +270,21 @@ async function pageOrders(shopId, maxAgeDays) {
     const shop = await getJ('/api/selleraccount/shop_info/');
     if (Number(shop?.data?.shop_id) !== Number(shopId)) return { error: 'ร้านที่ล็อกอินเปลี่ยนระหว่างทำงาน — ไม่ทำ' };
 
-    async function ids(tab, extra, maxPages) {
+    // เก็บผล get_one_order ไว้ — แท็บที่เอาเฉพาะใบใหม่ต้องอ่านก่อนเพื่อรู้ว่าจะอ่านหน้าถัดไปไหม ไม่อ่านซ้ำ
+    const detail = new Map();
+    const getOrder = (id) => {
+      if (!detail.has(id)) detail.set(id, getJ(`/api/v3/order/get_one_order?order_id=${id}`).then((r) => r?.data));
+      return detail.get(id);
+    };
+    async function getMany(list) {
+      const out = [];
+      for (let i = 0; i < list.length; i += 4) out.push(...await Promise.all(list.slice(i, i + 4).map(getOrder)));
+      return out;
+    }
+    const minCreate = Date.now() / 1000 - maxAgeDays * 86400;
+
+    // stopWhenOld: อ่านหน้าถัดไปเฉพาะเมื่อหน้านี้ยังมีใบที่สั่งไม่เกิน maxAgeDays
+    async function ids(tab, extra, maxPages, stopWhenOld) {
       const out = [];
       for (let p = 1; p <= maxPages; p++) {
         const j = await post('/api/v3/order/search_order_list_index', {
@@ -281,29 +296,34 @@ async function pageOrders(shopId, maxAgeDays) {
         });
         if (j?.code !== 0) throw new Error(`อ่านรายการออเดอร์ไม่ได้ (แท็บ ${tab}): ${j?.message || 'Seller Center ไม่ตอบ'}`);
         const list = j.data?.index_list || [];
-        for (const x of list) if (!x.shop_id || Number(x.shop_id) === Number(shopId)) out.push(String(x.order_id));
+        const pageIds = [];
+        for (const x of list) if (!x.shop_id || Number(x.shop_id) === Number(shopId)) pageIds.push(String(x.order_id));
+        out.push(...pageIds);
         if (list.length < 40) break;
+        if (stopWhenOld) {
+          const os = await getMany(pageIds);
+          if (os.every((o) => o?.create_time && Number(o.create_time) < minCreate)) break;
+        }
       }
       return out;
     }
     const tabs = [
       ['toship', 300, { order_to_ship_status: 1 }, 25, false],
       ['processed', 300, { order_to_ship_status: 2 }, 25, false],
-      ['shipping', 400, {}, 2, true],
-      ['done', 500, {}, 1, true],
-      ['cancelled', 600, {}, 1, true],
+      ['shipping', 400, {}, recentMaxPages, true],
+      ['done', 500, {}, recentMaxPages, true],
+      ['cancelled', 600, {}, recentMaxPages, true],
     ];
     const want = new Map();   // order_id → [แท็บ, เอาเฉพาะใบใหม่]
     for (const [list, tab, extra, pages, recentOnly] of tabs) {
-      for (const id of await ids(tab, extra, pages)) if (!want.has(id)) want.set(id, [list, recentOnly]);
+      for (const id of await ids(tab, extra, pages, recentOnly)) if (!want.has(id)) want.set(id, [list, recentOnly]);
     }
 
-    const minCreate = Date.now() / 1000 - maxAgeDays * 86400;
     const orders = [];
     const counts = {};
     let old = 0;
     async function one([id, [list, recentOnly]]) {
-      const o = (await getJ(`/api/v3/order/get_one_order?order_id=${id}`))?.data;
+      const o = await getOrder(id);
       if (!o?.order_sn) throw new Error(`อ่านออเดอร์ ${id} ไม่ได้`);
       if (recentOnly && Number(o.create_time) < minCreate) { old++; return; }
       const f = (await getJ(`/api/v3/order/get_forder_logistics?order_id=${id}`))?.data?.list?.[0] || {};
@@ -355,7 +375,7 @@ async function ordersRun() {
     if (!info || info.error) throw new Error(info?.error || 'อ่านข้อมูลร้านไม่ตอบ');
     shop = SHOPS[info.shopId] || null;
     if (!shop) throw new Error(`ร้านที่ล็อกอินอยู่ (${info.name} ${info.shopId}) ไม่ได้ตั้งไว้ในส่วนขยาย — ไม่ทำ`);
-    const got = await inTab(tab.id, pageOrders, [info.shopId, ORDERS_MAX_AGE_D]);
+    const got = await inTab(tab.id, pageOrders, [info.shopId, ORDERS_MAX_AGE_D, ORDERS_RECENT_MAX_PAGES]);
     if (!got || got.error) throw new Error(got?.error || 'อ่านออเดอร์ไม่ตอบ');
     const res = await fetch(`${cfg.base}/api/mvp/orders`, {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-key': cfg.key },
