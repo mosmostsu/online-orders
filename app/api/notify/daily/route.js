@@ -10,6 +10,15 @@ import { pushText, dailySummaryMessage, keepNotifyPlatforms, notifyPaused } from
 
 export const dynamic = 'force-dynamic';
 
+// สิทธิ์ Thaimart อยู่ได้ 60 วันและต่ออายุเองไม่ได้ — เตือนทุกเย็นตั้งแต่เหลือ 7 วัน จนกว่าจะกดอนุญาตใหม่
+async function warnThaimart(sb) {
+  const { data } = await sb.from('os_shop_tokens').select('refresh_expires_at').eq('platform', 'thaimart').maybeSingle();
+  const left = data?.refresh_expires_at ? (new Date(data.refresh_expires_at) - Date.now()) / 86400000 : null;
+  if (left === null || left > 7) return;
+  const site = process.env.URL || 'https://order-sync-solid.netlify.app';
+  await pushText(`⚠️ การเชื่อมต่อ Thaimart ${left > 0 ? `จะหมดอายุใน ${Math.ceil(left)} วัน` : 'หมดอายุแล้ว ออเดอร์จะไม่เข้า'}\nเปิดแล้วกดอนุญาตใหม่: ${site}/api/auth/thaimart`);
+}
+
 export async function GET(req) {
   if (process.env.SYNC_SECRET && new URL(req.url).searchParams.get('key') !== process.env.SYNC_SECRET) {
     return NextResponse.json({ ok: false, error: 'key ไม่ถูกต้อง' }, { status: 401 });
@@ -18,6 +27,7 @@ export async function GET(req) {
 
   try {
     const sb = db();
+    if (!dry) await warnThaimart(sb).catch((e) => console.error('เตือนสิทธิ์ Thaimart ไม่สำเร็จ:', e.message));
     // ดึงมาทุกช่องทาง แล้วค่อยทำสรุปสองฉบับ — Telegram ได้ครบ LINE ได้เฉพาะที่ตั้งไว้
     const [riskyRes, packedRes] = await Promise.all([
       // ยกเลิกหลังกดส่ง ขนส่งยังไม่มารับ และยังไม่มีใครกดว่าเก็บของออกแล้ว

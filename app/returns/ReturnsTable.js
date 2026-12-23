@@ -6,7 +6,7 @@ import { saveAs, saveToSync, pickSyncFolder, syncFolderName, canPickFolder, stam
 
 // ตารางของคืน — 💾 บันทึกทั้งหมด (CSV) / 💾 ไฟล์ Seniorsoft · ปุ่มรับ (บาร์โค้ดอ่านไม่ออก) · ของไม่ครบ · ยกเลิกการรับ
 const NAME_KEY = 'order-sync:staff-name';
-const PLATFORM_NAME = { tiktok: 'TikTok', shopee: 'Shopee', lazada: 'Lazada', thisshop: 'ThisShop' };
+const PLATFORM_NAME = { tiktok: 'TikTok', shopee: 'Shopee', lazada: 'Lazada', thisshop: 'ThisShop', thaimart: 'Thaimart' };
 const TH = { timeZone: 'Asia/Bangkok' };
 const fmt = (s) => (s ? new Date(s).toLocaleString('th-TH', { ...TH, day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
 const STATE_TONE = { arrived: 'ok', transit: 'warn', waiting: 'dim', failed: 'err', lost: 'err', not_needed: 'dim' };

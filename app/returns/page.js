@@ -16,7 +16,7 @@ import {
 export const dynamic = 'force-dynamic';
 
 const PAGE_SIZE = 100;
-const PLATFORM_NAME = { tiktok: 'TikTok', shopee: 'Shopee', lazada: 'Lazada', thisshop: 'ThisShop' };
+const PLATFORM_NAME = { tiktok: 'TikTok', shopee: 'Shopee', lazada: 'Lazada', thisshop: 'ThisShop', thaimart: 'Thaimart' };
 
 export default async function ReturnsPage({ searchParams }) {
   const sp = await searchParams;
