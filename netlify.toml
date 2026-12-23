@@ -52,6 +52,10 @@
 [functions."sync-st"]
   schedule = "50 * * * *"
 
+# คลัง Thaimart จาก ST ผ่าน Open API — ทุกชั่วโมง นาทีที่ 55 (หลัง sync-st) · เขียนจริงเมื่อ THAIMART_STOCK=on
+[functions."sync-thaimart-stock"]
+  schedule = "55 * * * *"
+
 # คลิป TikTok ของช่อง Solid/Meta (Display API) → os_videos ให้หน้า /video — วันละ 2 รอบ (คู่มือ TikTok แนะนำทุก 12 ชม.)
 # เป็นตัวต่ออายุโทเคนด้วย (access token อยู่ 24 ชม.) นาทีที่ 20
 # ของคืน (หน้า /returns) — คำขอคืนใหม่ + ใบตีกลับ + ถามว่าขนส่งส่งคืนถึงร้านหรือยัง ทุกชั่วโมง นาทีที่ 40

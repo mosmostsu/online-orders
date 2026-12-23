@@ -20,14 +20,14 @@ const PAGE_SIZE = 30;
 // รายชื่อช่องทาง (แถบร้าน) แทบไม่เปลี่ยน — จำไว้ 5 นาที ไม่ต้องถามฐานข้อมูลทุกครั้งที่กดเปลี่ยนร้าน
 // os_shop_tokens มีโทเคนที่ไม่ใช่ร้านปนอยู่ (tiktok_display ของหน้า /video, canva ของปุ่มตัดพื้น) จึงเอาเฉพาะแพลตฟอร์มขายของ
 // ตัวเลขนับแต่ละกอง (os_counts) ไม่แคช — ต้องสดเสมอ โดยเฉพาะกอง "ยกเลิกก่อนขนส่งเข้ารับ"
-const SHOP_PLATFORMS = ['shopee', 'tiktok', 'lazada'];
+const SHOP_PLATFORMS = ['shopee', 'tiktok', 'lazada', 'thaimart'];
 const cachedChannels = unstable_cache(async () => {
   const { data, error } = await db().from('os_shop_tokens').select('platform, shop').in('platform', SHOP_PLATFORMS);
   if (error) throw new Error(error.message);
   return data || [];
-}, ['orders-channels-v2'], { revalidate: 300 });
+}, ['orders-channels-v3'], { revalidate: 300 });
 
-const PLATFORM_NAME = { tiktok: 'TikTok', shopee: 'Shopee', lazada: 'Lazada', thisshop: 'ThisShop' };
+const PLATFORM_NAME = { tiktok: 'TikTok', shopee: 'Shopee', lazada: 'Lazada', thisshop: 'ThisShop', thaimart: 'Thaimart' };
 
 // เซิร์ฟเวอร์ที่ Netlify เป็นเวลา UTC — ต้องบังคับโซนไทย ไม่งั้นเวลาเพี้ยนไป 7 ชั่วโมง
 const TH = { timeZone: 'Asia/Bangkok' };

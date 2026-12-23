@@ -28,7 +28,7 @@ export async function saveR02(day, v) {
 export const stamp = (v) => (v ? { ...v, updated_at: new Date().toISOString() } : v);
 const thaiDayOf = (iso) => new Date(Date.parse(iso) + 7 * 3600000).toISOString().slice(0, 10);
 // ยิงพลาด: เลือกทีละใบว่านับเป็นช่องทางไหน — จำไว้กับไฟล์ของวันนั้นเท่านั้น (อัปไฟล์ใหม่ของวันเดียวกัน แก้ที่เลือกไว้ยังอยู่)
-const FIX_OPTS = [['tiktok', 'TikTok'], ['shopee', 'Shopee'], ['lazada', 'Lazada'], ['thisshop', 'ThisShop'], ['skip', 'ไม่นับ']];
+const FIX_OPTS = [['tiktok', 'TikTok'], ['shopee', 'Shopee'], ['lazada', 'Lazada'], ['thisshop', 'ThisShop'], ['thaimart', 'Thaimart'], ['skip', 'ไม่นับ']];
 const ROUND_OPTS = [1, 2, 3];
 const plabel = (p) => (p === CASH ? 'เงินสด — ไม่นับ' : PLATFORM_LABEL[p] || p);
 const hhmm = (s) => new Date(s).toLocaleTimeString('th-TH', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' });
