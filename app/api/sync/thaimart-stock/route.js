@@ -2,6 +2,7 @@
 // ตั้งเวลาทุกชั่วโมงหลัง sync-st (netlify/functions/sync-thaimart-stock.mjs)
 //
 // สวิตช์: THAIMART_STOCK=on ถึงจะเขียนจริง · ไม่ตั้ง = ลองคิดอย่างเดียว ไม่เขียน ไม่แจ้ง
+//   ?quiet=1 ไม่แจ้ง Telegram แต่คืนรายการเต็มใน changes (Colab v14 เรียกแล้วไปแจ้งเอง)
 //   ?dry=1 บังคับลอง · ?full=1 ส่งทุกตัวแม้ตรงกับที่จำไว้ · ?force=1 ยอมให้เปลี่ยนเกินครึ่ง
 //
 // จำนวน "เดิม" ใช้ os_listing_skus.stock (ที่เราส่ง/ส่วนขยายอ่านล่าสุด) ไม่ถามสดทั้งร้าน เพราะ API ต้องขอทีละตะกร้า
@@ -34,7 +35,7 @@ async function listingRows(sb, shop) {
   return out.filter((r) => String(r.seller_sku || '').trim());
 }
 
-async function syncShop(sb, row, { dry, full, force }) {
+async function syncShop(sb, row, { dry, full, force, quiet }) {
   const rows = await listingRows(sb, row.shop);
   if (!rows.length) throw new Error('ยังไม่มีรายการสินค้า Thaimart — กดส่วนขยาย 1 ครั้งก่อน');
   const { qty, stFileAt } = await stockWant(sb, [...new Set(rows.map((r) => r.seller_sku.trim()))]);
@@ -80,12 +81,17 @@ async function syncShop(sb, row, { dry, full, force }) {
       if (error) console.error('จำคลัง Thaimart ไม่สำเร็จ:', error.message);   // รอบหน้าส่งซ้ำ ไม่เสียหาย
     }));
   }
-  return { ...base, updated: okRows.length, failed, preview: okRows.slice(0, 10).map((r) => `${r.seller_sku}  ${r.stock ?? '-'} → ${r.want}`) };
+  return {
+    ...base, updated: okRows.length, failed,
+    ...(quiet ? { changes: okRows.map((r) => [r.seller_sku, r.stock, r.want]) } : {}),
+    preview: okRows.slice(0, 10).map((r) => `${r.seller_sku}  ${r.stock ?? '-'} → ${r.want}`),
+  };
 }
 
 async function run(req) {
   const p = new URL(req.url).searchParams;
   const dry = p.get('dry') === '1' || process.env.THAIMART_STOCK !== 'on';
+  const quiet = p.get('quiet') === '1';
   const sb = db();
   const shops = await listShops('thaimart');
   if (!shops.length) return NextResponse.json({ ok: false, error: 'ยังไม่ได้ผูกร้าน Thaimart — เปิด /api/auth/thaimart ก่อน' }, { status: 400 });
@@ -94,12 +100,12 @@ async function run(req) {
   for (const row of shops) {
     let r;
     try {
-      r = await syncShop(sb, row, { dry, full: p.get('full') === '1', force: p.get('force') === '1' });
+      r = await syncShop(sb, row, { dry, full: p.get('full') === '1', force: p.get('force') === '1', quiet });
     } catch (e) {
       r = { shop: row.shop, error: String(e.message || e) };
     }
     result.push(r);
-    if (dry || notifyPaused() || !(r.error || r.updated || r.failed?.length)) continue;
+    if (dry || quiet || notifyPaused() || !(r.error || r.updated || r.failed?.length)) continue;
     const lines = [`${r.error || r.failed?.length ? '⚠️' : '✅'} คลัง Thaimart ${row.shop} (API)`];
     if (r.error) lines.push(`ไม่สำเร็จ: ${r.error.slice(0, 300)}`);
     if (r.updated) lines.push(`อัปเดต ${r.updated} SKU`, ...r.preview);
