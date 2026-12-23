@@ -4,6 +4,7 @@ import { fetchOrders, fetchOrderDetails, normalizeOrder } from '@/lib/thisshop';
 import { upsertOrders } from '@/lib/ingest';
 import { autoZeroFromOrders } from '@/lib/autoZero';
 import { db } from '@/lib/supabase';
+import { fillThisShopImages, backfillThisShopImages } from '@/lib/thisshopImages';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -49,7 +50,10 @@ async function run(req) {
     const records = orders.map((o) => normalizeOrder(o));
     // ต้องเทียบก่อนบันทึก ไม่งั้นทุกใบจะดูเหมือนไม่เปลี่ยน
     const fresh = await changedOnly(sb, records);
+    // ThisShop ไม่ส่งรูปมา — ยืมรูป SKU เดียวกันจาก Shopee (ไม่มีค่อย TikTok) รูปหาไม่เจอไม่ทำให้รอบดึงพัง
+    try { await fillThisShopImages(sb, records); } catch (e) { console.error('เติมรูป ThisShop ไม่สำเร็จ:', e.message); }
     const { upserted } = await upsertOrders(records);
+    try { await backfillThisShopImages(sb); } catch (e) { console.error('เติมรูปใบเก่า ThisShop ไม่สำเร็จ:', e.message); }
     // ตัดคลังร้านอื่น (และ ThisShop เอง) เมื่อออเดอร์ ThisShop ทำให้ของหมด — ThisShop ไม่มี webhook จึงทำในรอบดึงนี้
     // ใบยกเลิก (สถานะ 0) ไม่ได้ดึงเป็นกอง แต่ตามอัปเดตจากใบที่ค้างรอส่งด้านบน
     if (fresh.length) {
