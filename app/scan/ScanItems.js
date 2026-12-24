@@ -13,6 +13,7 @@ import { assignDay, checkShop } from '@/lib/r02';
 import { PLATFORM_LABEL } from '@/lib/shopGroups';
 import R02Upload from '../round/R02Upload';
 import useSharedScan, { FREE } from './useSharedScan';
+import DayTotal from './DayTotal';
 import { toSeniorsoft } from '@/lib/returns';
 import { beep, listenUnlock } from '../returns/beep';
 import { saveAs, saveManyToFolder, stamp } from '../returns/saveFile';
@@ -72,6 +73,7 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
     const inRound = sheets.filter((s) => String(s.n) === String(wantRound));
     return (inRound.find((s) => s.key === wantShop) || inRound[0] || sheets.filter((s) => s.n === rounds[rounds.length - 1]?.n)[0])?.id || FREE;
   });
+  const [allView, setAllView] = useState(null);   // แท็บรวมทั้งวัน: null = ไม่ได้เปิด · '' / key ร้าน
   const [code, setCode] = useState('');
   const [found, setFound] = useState([]);
   const [sel, setSel] = useState(-1);
@@ -87,6 +89,7 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
   const router = useRouter();
 
   const ix = useMemo(() => (cat ? indexOf(cat.items) : null), [cat?.items]);
+  const nameOf = useMemo(() => (ix ? ix.bySku : () => null), [ix]);
   const sheet = sheets.find((s) => s.id === ctx) || null;
   const cur = sheet ? ctx : FREE;
   const rows = store[cur] || [];
@@ -151,7 +154,7 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
     setPast((x) => x.slice(0, -1)); setLast(null); clean(); refocus();
   };
   const refocus = () => input.current?.focus();
-  const go = (id) => { setCtx(id); setPast([]); setLast(null); setNow(''); setMsg(''); setOut(''); setSure(false); setFound([]); setCode(''); refocus(); };
+  const go = (id) => { setAllView(null); setCtx(id); setPast([]); setLast(null); setNow(''); setMsg(''); setOut(''); setSure(false); setFound([]); setCode(''); refocus(); };
 
   function add(it, qty, raw, force = false) {
     const id = it ? it[0] : raw;
@@ -339,14 +342,19 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
         {rounds.map((r) => {
           const mine = sheets.filter((s) => s.n === r.n);
           return (
-            <button key={r.n} className="tab" data-on={sheet?.n === r.n ? '1' : '0'} onClick={() => go((mine.find((s) => s.key === sheet?.key) || mine[0]).id)}>
+            <button key={r.n} className="tab" data-on={allView === null && sheet?.n === r.n ? '1' : '0'} onClick={() => go((mine.find((s) => s.key === sheet?.key) || mine[0]).id)}>
               รอบ {r.n} <small>{hhmm(r.from)}–{hhmm(r.to)}</small> <b>{mine.reduce((s, x) => s + progress(x.need, []).total, 0)}</b> ชิ้น
             </button>
           );
         })}
+        {rounds.length > 1 && (
+          <button className="tab rall" data-on={allView !== null ? '1' : '0'} onClick={() => setAllView(sheet?.key || '')}>
+            รวมทั้งวัน <b>{sheets.reduce((s, x) => s + progress(x.need, []).total, 0)}</b> ชิ้น
+          </button>
+        )}
         <button className="btn" disabled={loading} title="ดึงรอบ/R02 ล่าสุด และเช็คไฟล์ ST/BC ใหม่" onClick={refresh}>{loading ? 'กำลังดึง…' : 'ดึงข้อมูลใหม่'}</button>
       </div>
-      {sheet && (
+      {sheet && allView === null && (
         <div className="tabs rtabs">
           {sheets.filter((s) => s.n === sheet.n).map((s) => {
             const x = progress(s.need, (ready && store[s.id]) || []);
@@ -361,8 +369,8 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
         </div>
       )}
       {/* ซ่อนแทนถอดออก — ถอดแล้วใส่ใหม่จะโหลดค่าเก่าจากเซิร์ฟเวอร์มาทับไฟล์ที่เพิ่งอัป */}
-      <div className="rday" hidden={!sheet} style={sheet ? undefined : { display: 'none' }}>
-        <R02Upload day={day} round={sheet?.n ?? 1} value={sns} onChange={setSns} initial={r02} />
+      <div className="rday" hidden={!sheet && allView === null} style={sheet || allView !== null ? undefined : { display: 'none' }}>
+        <R02Upload day={day} round={allView !== null ? 0 : sheet?.n ?? 1} value={sns} onChange={setSns} initial={r02} />
       </div>
       <div className="sub">
         {day !== today && <b>รอบของวันที่ {day.split('-').reverse().join('/')} · </b>}
@@ -372,6 +380,9 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
         {' '}· หน้านี้ไม่ตัดสต็อกใน Seniorsoft · {!sheet || net === 'local' ? 'ผลยิงอยู่ในเครื่องนี้เท่านั้น' : net === 'off' ? <b className="scn-err">ยังส่งขึ้นไม่ได้{pending ? ` ค้าง ${pending} รายการ` : ''} ยิงต่อได้ ต่อเน็ตแล้วส่งเอง</b> : net === 'wait' ? 'กำลังเชื่อมผลยิงกับเครื่องอื่น…' : <span className="scn-ok">ผลยิงรวมทุกเครื่อง</span>}{saveErr && <b className="scn-err"> · เบราว์เซอร์นี้จำรายการไม่ได้ อย่ารีเฟรชหน้า</b>}{sns && ' · ไฟล์/คัดลอกหักที่ลง Seniorsoft แล้วตาม R02.102 ให้'}
       </div>
 
+      {allView !== null ? (
+        <DayTotal rounds={rounds} sheets={sheets} store={store} ready={ready} sns={sns} nameOf={nameOf} pick={allView} onPick={setAllView} />
+      ) : (<>
       <div className="scn-in">
         <input
           ref={input} value={code} disabled={!ix} aria-label="ยิงบาร์โค้ดหรือพิมพ์รหัส" autoComplete="off" autoCapitalize="off" spellCheck={false}
@@ -457,6 +468,7 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
           </tbody>
         </table>
       )}
+      </>)}
     </div>
   );
 }
