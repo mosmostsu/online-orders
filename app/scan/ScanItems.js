@@ -319,7 +319,9 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
     // ร้านที่เคยออกไฟล์แล้วหลัง R02.102 ล่าสุด — ถ้านำเข้าไปแล้วจะตัดสต็อกซ้ำ
     const again = list.filter(({ s }) => files[s.id] && (!sns || Date.parse(files[s.id].at) > Date.parse(sns.at))).map(({ s }) => s.name);
     try {
-      const res = await saveManyToFolder(list.map(({ name, blob }) => ({ name, blob })));
+      // เลือกโฟลเดอร์หลัก (เช่น Online orders) ครั้งเดียว แล้วเซฟลง ปี\เดือน-วัน\Seniorsoft ของวันรอบนั้น — โฟลเดอร์วันเดียวกับ PDF ใบปะหน้า
+      const [yy, mm, dd] = day.split('-');
+      const res = await saveManyToFolder(list.map(({ name, blob }) => ({ name, blob })), 'scan-export-dir', [yy, `${mm}-${dd}`, 'Seniorsoft']);
       if (!res.cancelled) {
         list.forEach(({ s, f }) => logFile(s.id, `ไฟล์ .txt ${pieces(f)} ชิ้น (ออกพร้อมกันทุกร้าน)`));
         setMsg(`บันทึก ${list.length} ไฟล์ลง ${res.where} แล้ว: ${list.map(({ s, f }) => `${s.name} ${pieces(f)} ชิ้น`).join(' · ')}`

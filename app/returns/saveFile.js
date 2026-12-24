@@ -119,8 +119,9 @@ export async function saveToSync(name, blob) {
 // เขียนหลายไฟล์ลงโฟลเดอร์เดียวในการกดครั้งเดียว (หน้า /scan ปุ่มออกไฟล์ทุกร้าน)
 //   ถามเลือกโฟลเดอร์ครั้งแรก แล้วจำไว้ (key แยกจากโฟลเดอร์ sync ของหน้าคืนสินค้า)
 //   เบราว์เซอร์ที่เลือกโฟลเดอร์ไม่ได้ = ดาวน์โหลดทีละไฟล์ (อาจถาม "อนุญาตให้ดาวน์โหลดหลายไฟล์" ครั้งแรก)
+//   sub = โฟลเดอร์ย่อยใต้โฟลเดอร์ที่เลือก สร้างให้เองถ้ายังไม่มี เช่น ['2026', '12-24', 'Seniorsoft']
 // files = [{ name, blob }] → { where, names } · { cancelled:true }
-export async function saveManyToFolder(files, key = 'scan-export-dir') {
+export async function saveManyToFolder(files, key = 'scan-export-dir', sub = []) {
   if (!canPickFolder()) {
     for (const f of files) { download(f.name, f.blob); await new Promise((r) => setTimeout(r, 300)); }
     return { where: 'โฟลเดอร์ดาวน์โหลด', names: files.map((f) => f.name) };
@@ -136,6 +137,8 @@ export async function saveManyToFolder(files, key = 'scan-export-dir') {
       dir = await window.showDirectoryPicker({ id: key, mode: 'readwrite' });
       try { await idbSet(key, dir); } catch { /* จำไม่ได้ ครั้งหน้าถามใหม่ */ }
     }
+    const root = dir.name;
+    for (const d of sub) dir = await dir.getDirectoryHandle(d, { create: true });
     const names = [];
     for (const f of files) {
       const finalName = await freeName(dir, f.name);
@@ -145,7 +148,7 @@ export async function saveManyToFolder(files, key = 'scan-export-dir') {
       await w.close();
       names.push(finalName);
     }
-    return { where: dir.name, names };
+    return { where: [root, ...sub].join('\\'), names };
   } catch (e) {
     if (isAbort(e)) return { cancelled: true };
     throw e;
