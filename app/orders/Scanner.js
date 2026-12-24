@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { stopScanner } from '@/lib/stopScanner';
 
 // สแกนบาร์โค้ด/QR บนใบปะหน้าแล้วเปิดออเดอร์นั้นทันที
 // iPhone ใช้เครื่องมือของ Safari ข้างในแม้เปิดด้วย Chrome จึงไม่มีตัวอ่านบาร์โค้ดของระบบให้ใช้
@@ -25,8 +26,7 @@ export default function Scanner({ onCode = null } = {}) {
     doneRef.current = true;          // callback ยิงทุกเฟรมที่อ่านออก ต้องกันไม่ให้พาไปซ้ำ
     clearTimeout(hintRef.current);
     setState('อ่านได้ ' + code.slice(0, 30) + ' — กำลังเปิดออเดอร์…');
-    const s = scannerRef.current;
-    if (s) s.stop().catch(() => {});
+    stopScanner(scannerRef.current);
     if (onCode) { setOpen(false); onCode(code); return; }
 
     // ถามเองว่าโค้ดนี้คือใบไหน แล้วพาไปหน้านั้นตรงๆ
@@ -88,6 +88,7 @@ export default function Scanner({ onCode = null } = {}) {
           }
         } catch { /* ถามรายชื่อกล้องไม่ได้ ก็ใช้กล้องหลังแบบทั่วไป */ }
 
+        if (dead) return;
         await scanner.start(
           source,
           {
@@ -105,6 +106,8 @@ export default function Scanner({ onCode = null } = {}) {
             if (tries.current % 10 === 0 && !doneRef.current) setTries(tries.current);
           }
         );
+        // กดปิดระหว่างกล้องกำลังเปิด — ตอนนั้นสั่งหยุดยังไม่ได้ ต้องหยุดตรงนี้ ไม่งั้นกล้องค้าง
+        if (dead) { stopScanner(scanner); return; }
 
         // ซูมเข้าอีกนิดถ้าเครื่องรองรับ — บาร์โค้ดใหญ่ขึ้นในเฟรม อ่านติดง่ายขึ้นมาก
         try { await scanner.applyVideoConstraints({ advanced: [{ zoom: 2 }] }); } catch { /* ไม่รองรับก็ข้าม */ }
@@ -135,8 +138,8 @@ export default function Scanner({ onCode = null } = {}) {
       dead = true;
       clearTimeout(hintRef.current);
       document.body.style.overflow = prevOverflow;
-      const s = scannerRef.current;
-      if (s) s.stop().catch(() => {});
+      stopScanner(scannerRef.current);
+      scannerRef.current = null;
     };
   }, [open]);
 
