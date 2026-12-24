@@ -15,6 +15,8 @@ import BasketMore from './BasketMore';
 //   การขายและจัดส่ง + ยี่ห้อและคุณสมบัติ: app/product/BasketMore.js (โหลดแยก บันทึกแยก)
 //   จัดการตัวเลือกเดิม: เรียง / เปลี่ยนชื่อ / ลบตัวเลือก / ลบ SKU — บันทึกแยก (action 'structure') ลบต้องพิมพ์ยืนยัน
 //   SKU, สต็อกและราคา: SKU เดิมแก้รหัส SKU / ราคาได้ (คลังให้ระบบซิงก์ดูแล)
+//     ยกเว้นรหัสที่ยังไม่มีใน ST (เช่น ของใหม่มีบิลแล้วแต่ยังไม่ลง Seniorsoft) — ซิงก์กับตัดคลังอัตโนมัติไม่แตะรหัสพวกนี้ ใส่คลังเองได้
+//     พอรหัสเข้า ST แล้วช่องหายไป ซิงก์รอบถัดไปตั้งเลขจริงทับ
 //     ร้านอื่นลงตัวเลือกเดียวกันด้วยรหัสอื่น (เช่น b511NBJ ↔ b511NBJL) → ปุ่ม "ใช้ <รหัส>" ใต้ช่อง SKU
 //     แถวเหลือง = SKU ใหม่ แก้รหัส/คลัง/ราคาได้ · แก้เป็นชุดได้ · ปุ่ม "อัปเดต" บันทึกทั้งของที่แก้และของใหม่
 //   children = ส่วนราคาพิเศษ (โปรส่วนลด — app/product/ItemPromo.js) วางต่อจากตาราง
@@ -44,7 +46,7 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
   const [st, setSt] = useState(() => new Map(plan.st.map((r) => [up(r.sku), r])));   // SKU ตัวใหญ่ → { qty, price }
   const [ovr, setOvr] = useState({});           // แก้เองในตาราง key → { sku, price, stock }
   const [bulk, setBulk] = useState({ price: '', stock: '', group: '' });
-  const [edit, setEdit] = useState({});         // SKU เดิมที่แก้ model_id → { sku?, price? }
+  const [edit, setEdit] = useState({});         // SKU เดิมที่แก้ model_id → { sku?, price?, stock? }
   const skuEditable = plan.skuEditable !== false;
   // โหมดจัดการตัวเลือกเดิม (เรียง/เปลี่ยนชื่อ/ลบ) — null = ปิด · ระหว่างนี้เพิ่มตัวเลือกใหม่/แก้ราคาไม่ได้ (บันทึกแยก)
   const [shape, setShape] = useState(null);     // { tiers: [{ name, options: [{ from, text, del }] }], del: [model_id] }
@@ -190,6 +192,8 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
   const noImg = plan.needImage ? add[0].filter((o) => !o.image_id).length : 0;
   const badRows = rows.filter((r) => !(Number(r.price) > 0) || r.stock === '' || !Number.isInteger(Number(r.stock)) || Number(r.stock) < 0).length;
   const nNewOpt = add.reduce((n, l) => n + l.length, 0);
+  // ใส่คลังเองได้เฉพาะรหัสที่ไม่อยู่ใน ST — ที่อยู่ใน ST ให้ซิงก์ดูแล
+  const stockEditable = (m, sku) => plan.hasModel && Boolean(sku.trim()) && !st.has(up(sku));
   // SKU เดิมที่แก้จริง (ค่าไม่เท่าของเดิม)
   const byModel = new Map(plan.models.map((m) => [m.model_id, m]));
   const edits = Object.entries(edit).map(([id, e]) => {
@@ -197,21 +201,42 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
     if (!m) return null;
     const sku = e.sku !== undefined && e.sku.trim() !== (m.sku || '') ? e.sku.trim() : undefined;
     const price = e.price !== undefined && Number(e.price) !== Number(m.price) ? e.price : undefined;
-    return sku === undefined && price === undefined ? null : { model_id: id, sku, price, m };
+    const stock = e.stock !== undefined && stockEditable(m, e.sku ?? (m.sku || '')) && (e.stock === '' || Number(e.stock) !== Number(m.stock)) ? e.stock : undefined;
+    return sku === undefined && price === undefined && stock === undefined ? null : { model_id: id, sku, price, stock, m };
   }).filter(Boolean);
-  const badEdits = edits.filter((x) => (x.price !== undefined && !(Number(x.price) > 0)) || (x.sku !== undefined && !x.sku)).length;
+  const badEdits = edits.filter((x) => (x.price !== undefined && !(Number(x.price) > 0)) || (x.sku !== undefined && !x.sku)
+    || (x.stock !== undefined && (x.stock === '' || Number(x.stock) > 99999))).length;
   const setE = (id, f, v) => setEdit((x) => ({ ...x, [id]: { ...(x[id] || {}), [f]: v } }));
 
   // ชั้นที่ให้ตัวเลือกใหม่ขึ้นก่อน · รูปค้างที่ส่งรวม (TikTok ส่งรวมได้แค่รูปสินค้า — รูปตัวเลือกสีเดิมต้องบันทึกแยก)
   const newTier = colorTier >= 0 ? colorTier : (tiers.length === 1 && sizeTier < 0 ? 0 : -1);   // ชั้นสี (ตะกร้ามีแต่สี = ชั้นเดียว)
   const firstTiers = newFirst && newTier >= 0 && add[newTier]?.length && tiers[newTier]?.options.length ? [newTier] : [];
   const withImg = imgPending && (platform !== 'tiktok' || !imgPending.options) ? imgPending : null;
+  // คลังที่ใส่เอง → action 'stock' (รับจำนวนเดียวต่อคำขอ จึงแยกตามจำนวน) · คืนจำนวนตัวที่ตั้งได้ ไม่ผ่านแม้ตัวเดียว = โยน error
+  async function saveStock(list) {
+    const byQty = new Map();
+    for (const x of list) byQty.set(Number(x.stock), [...(byQty.get(Number(x.stock)) || []), String(x.model_id)]);
+    const failed = [];
+    for (const [qty, ids] of byQty) {
+      for (let i = 0; i < ids.length; i += 200) {   // API รับครั้งละไม่เกิน 200
+        const res = await fetch(`/api/basket/${platform}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'stock', shop, itemId, skuIds: ids.slice(i, i + 200), qty }) });
+        const j = await res.json().catch(() => ({ ok: false, error: `เซิร์ฟเวอร์ตอบ ${res.status}` }));
+        if (!Array.isArray(j.results)) throw new Error(`ตั้งคลังไม่สำเร็จ: ${j.error || 'ไม่ได้ผลตอบกลับ'}`);
+        failed.push(...j.results.filter((r) => r.error));
+      }
+    }
+    if (failed.length) throw new Error(`ตั้งคลังไม่ติด ${failed.length} จาก ${list.length} ตัว: ${failed[0].error}`);
+    return list.length;
+  }
   async function save() {
     const lines = add.map((l, ti) => (l.length ? `${tiers[ti]?.name}: ${l.map((o) => o.text).join(', ')}` : null)).filter(Boolean);
-    const eLines = edits.slice(0, 8).map((x) => `${x.m.sku || x.model_id}: ${x.sku !== undefined ? `รหัส → ${x.sku} ` : ''}${x.price !== undefined ? `ราคา ${baht(x.m.price)} → ${baht(x.price)}` : ''}`);
+    const eLines = edits.slice(0, 8).map((x) => `${x.m.sku || x.model_id}: ${x.sku !== undefined ? `รหัส → ${x.sku} ` : ''}${x.price !== undefined ? `ราคา ${baht(x.m.price)} → ${baht(x.price)} ` : ''}${x.stock !== undefined ? `คลัง ${x.m.stock ?? 0} → ${Number(x.stock)}` : ''}`);
+    const infoEdits = edits.filter((x) => x.sku !== undefined || x.price !== undefined);
+    const stockEdits = edits.filter((x) => x.stock !== undefined);
     if (edits.length > 8) eLines.push(`…และอีก ${edits.length - 8} ตัว`);
     const parts = [
       edits.length && `แก้ SKU เดิม ${edits.length} ตัว:\n${eLines.join('\n')}`,
+      stockEdits.length && 'คลังที่ใส่เองยังไม่มีใน ST ระบบไม่ตัดคลังข้ามร้านให้ — รวมทุกร้านอย่าให้เกินของที่มี',
       rows.length && `${lines.join('\n')}\nSKU ใหม่ ${rows.length} ตัว (ตัวเลือกเดิมไม่ถูกแตะ)${firstTiers.length ? `\nสีใหม่ขึ้นเป็นสีแรกใน "${tiers[newTier].name}"` : ''}`,
       rows.length && withImg && `รูป: ${withImg.text}`,
     ].filter(Boolean);
@@ -219,14 +244,20 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
     setBusy(true); setMsg(null);
     const done = [];
     try {
-      if (edits.length) {
+      if (infoEdits.length) {
         const res = await fetch(`/api/basket/${platform}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
           action: 'edit', shop, itemId,
-          edits: edits.map((x) => ({ model_id: x.model_id, ...(x.sku !== undefined ? { sku: x.sku } : {}), ...(x.price !== undefined ? { price: Number(x.price) } : {}) })),
+          edits: infoEdits.map((x) => ({ model_id: x.model_id, ...(x.sku !== undefined ? { sku: x.sku } : {}), ...(x.price !== undefined ? { price: Number(x.price) } : {}) })),
         }) });
         const j = await res.json().catch(() => ({ ok: false, error: `เซิร์ฟเวอร์ตอบ ${res.status}` }));
         if (!j.ok) throw new Error(j.error);
         done.push(`แก้ SKU เดิม ${j.changed} ตัว${j.warnings?.length ? ' · ' + j.warnings.join(' · ') : ''}`);
+        // รหัส/ราคาลงแล้ว เหลือแต่คลังที่ยังไม่ส่ง — คลังไม่ผ่านกดซ้ำได้โดยไม่ส่งรหัส/ราคาอีกรอบ
+        setEdit(Object.fromEntries(stockEdits.map((x) => [x.model_id, { stock: x.stock }])));
+      }
+      if (stockEdits.length) {
+        const n = await saveStock(stockEdits);
+        done.push(`ตั้งคลัง ${n} ตัว`);
         setEdit({});
       }
       if (!rows.length) {
@@ -249,7 +280,7 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
       setAdd([[], []]); setOvr({});
       router.refresh();
     } catch (e) {
-      setMsg({ ok: false, text: done.length ? `✓ ${done.join(' · ')} — แต่เพิ่ม SKU ใหม่ไม่สำเร็จ: ${e.message}` : e.message });
+      setMsg({ ok: false, text: done.length ? `✓ ${done.join(' · ')} — แต่ส่วนที่เหลือไม่สำเร็จ: ${e.message}` : e.message });
       if (done.length) router.refresh();
     }
     finally { setBusy(false); }
@@ -633,8 +664,11 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
                           const sib = sibOf.get(sibKey(tiers.map((_, ti) => optText(m, ti))));
                           const fix = skuEditable && !shape && sib && up(sib.sku) !== up(sku.trim()) ? sib : null;
                           const sOk = st.get(up(sku.trim()));
+                          const stockIn = !shape && stockEditable(m, sku);
+                          const stock = e.stock ?? (m.stock ?? 0);
+                          const stockCh = stockIn && (stock === '' || Number(stock) !== Number(m.stock));
                           return (
-                            <tr key={m.model_id} title={`SKU ID ${m.model_id}`} className={(skuCh || priceCh ? 'bedit' : '') + (dropped.includes(m) ? ' bdel' : '')}>
+                            <tr key={m.model_id} title={`SKU ID ${m.model_id}`} className={(skuCh || priceCh || stockCh ? 'bedit' : '') + (dropped.includes(m) ? ' bdel' : '')}>
                               {shape && (
                                 <td>
                                   <input type="checkbox" checked={dropped.includes(m)} disabled={m.tier_index.some((i, ti) => shapeOpt(ti, i)?.del)}
@@ -654,7 +688,10 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
                               </td>
                               <td className="num">{promoOf[m.model_id] ? <span className="promo">{baht(promoOf[m.model_id])}</span> : <span className="sku">—</span>}</td>
                               <td className={'num ' + (Number(m.stock) === 0 ? 'danger' : '')}>
-                                {Number(m.stock) === 0 ? 'หมด' : m.stock ?? '—'}
+                                {stockIn
+                                  ? <input className={'bin ' + (stockCh ? (stock === '' || Number(stock) > 99999 ? 'bad' : 'chg') : '')} style={{ width: '100%' }} value={stock} inputMode="numeric" aria-label={`คลัง ${sku}`}
+                                      title={`รหัสนี้ยังไม่มีใน ST ใส่คลังเองได้ · เดิม: ${m.stock ?? 0}`} onChange={(ev) => setE(m.model_id, 'stock', ev.target.value.replace(/\D/g, ''))} />
+                                  : Number(m.stock) === 0 ? 'หมด' : m.stock ?? '—'}
                                 {canZero && Number(m.stock) > 0 && (
                                   <div><button type="button" className="linkbtn link" style={{ fontSize: 11 }}
                                     onClick={() => zeroStock([m], `${cols.map((ti) => optText(m, ti)).join(' / ')}`)} title="ตั้งคลังตัวเลือกนี้เป็น 0">ตั้ง 0</button></div>
@@ -695,7 +732,7 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
                   <details className="ehint">
                     <summary>วิธีใช้ตาราง</summary>
                     <ul>
-                      <li>SKU เดิม: แก้{skuEditable ? 'รหัส SKU / ' : ''}ราคาได้ · คลังให้ระบบซิงก์ดูแล{skuEditable ? '' : ` · ${label} เปลี่ยนรหัส SKU เดิมไม่ได้`}</li>
+                      <li>SKU เดิม: แก้{skuEditable ? 'รหัส SKU / ' : ''}ราคาได้ · คลังให้ระบบซิงก์ดูแล ยกเว้นรหัสที่ยังไม่มีใน ST ใส่คลังเองได้{skuEditable ? '' : ` · ${label} เปลี่ยนรหัส SKU เดิมไม่ได้`}</li>
                       {skuEditable && <li>เปลี่ยนรหัส SKU แล้วระบบซิงก์จะจับคู่ ST ด้วยรหัสใหม่{platform === 'tiktok' ? ' · TikTok ต้องรอตรวจ (ราคาไม่ต้อง)' : ''}</li>}
                       <li>แถวเหลือง = SKU ใหม่ · คลังเริ่ม = ST · ไม่อยากขายคู่ไหนให้ใส่คลัง 0</li>
                       <li>ช่องพื้นเหลือง = แก้แล้วยังไม่ได้อัปเดต · ชี้ที่แถวเพื่อดู SKU ID</li>
