@@ -1,0 +1,42 @@
+/* หน้า /scan — ใช้สีจาก globals.css */
+.scn-in { position: relative; }
+.scn-in input { width: 100%; height: 60px; padding: 0 16px; font-size: 22px; font-weight: 600; border: 2px solid var(--hot); border-radius: 10px; background: var(--card); color: var(--text); }
+.scn-in input::placeholder { font-weight: 400; font-size: 17px; color: var(--muted); }
+.scn-sug { position: absolute; z-index: 5; left: 0; right: 0; top: 64px; margin: 0; padding: 4px; list-style: none; max-height: 330px; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, .13); }
+.scn-sug li { padding: 9px 12px; border-radius: 6px; cursor: pointer; font-size: 15px; }
+.scn-sug li:hover, .scn-sug li[aria-selected="true"] { background: #fff1e8; }
+.scn-last { display: flex; gap: 16px; align-items: center; min-height: 88px; margin: 12px 0; padding: 12px 18px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.scn-t { flex: 1; min-width: 0; }
+.scn-t strong { display: block; font-size: 20px; line-height: 1.35; overflow-wrap: anywhere; }
+.scn-t span { color: var(--muted); }
+.scn-n { font-size: 40px; font-weight: 700; line-height: 1; color: var(--ok); font-variant-numeric: tabular-nums; }
+.scn-last[data-bad="1"] { background: #fef2f2; border-color: #fca5a5; }
+.scn-last[data-bad="1"] strong, .scn-last[data-bad="1"] .scn-n, .scn-err { color: var(--err); }
+.btn.scn-force { min-height: 44px; border-color: var(--err); color: var(--err); }
+.scn-ok { color: var(--ok); }
+.scn-short { color: var(--hot); }
+.scn-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 16px 0 10px; }
+.scn-bar > b { flex: 1 1 220px; font-size: 17px; }
+.scn-bar .btn { min-height: 40px; }
+.scn-out { width: 100%; margin-bottom: 10px; font: 14px monospace; }
+.scn-tb { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); }
+.scn-tb th { padding: 8px 12px; text-align: left; font-size: 13px; font-weight: 500; color: var(--muted); border-bottom: 1px solid var(--line); }
+.scn-tb td { padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.scn-tb td:nth-child(2) { white-space: nowrap; }
+.scn-c { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; }
+.scn-nm { font-size: 13px; color: var(--muted); }
+.scn-tb tr[data-tone="now"] { background: #fff7ed; }
+.scn-tb tr[data-tone="bad"] { background: #fef2f2; }
+.scn-tb tr[data-tone="done"] td:first-child { opacity: .6; }
+.scn-q { display: flex; gap: 4px; align-items: center; }
+.scn-q .btn { width: 42px; height: 42px; padding: 0; font-size: 19px; }
+.scn-q input { width: 54px; height: 42px; text-align: center; font-size: 17px; font-weight: 700; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); }
+@media (max-width: 600px) {
+  .scn .tabs { display: flex; }
+  .scn-tb th, .scn-tb td { padding: 8px 6px; }
+  .scn-tb td:nth-child(2) { white-space: normal; }
+  .scn-q .btn { width: 34px; }
+  .scn-q input { width: 40px; }
+  .scn-in input { font-size: 18px; }
+  .scn-in input::placeholder { font-size: 14px; }
+}

@@ -1,0 +1,350 @@
+'use client';
+// ช่องยิง + ตารางของหน้า /scan
+//   โหมดรอบ: ผิดตัว/เกิน = ร้องเตือน ยังไม่นับ จนกว่าจะกด "นับเข้าไปด้วย" (ส่งของแทน)
+//   ยิงอิสระ: นับทุกอย่าง ไม่พบก็เก็บเป็นแถวแดง
+// เปิดหน้าติดแล้วทำงานในเบราว์เซอร์ทั้งหมด เน็ตหลุดก็ยิงต่อได้ (ห้ามใส่ AutoRefresh — รีเฟรชตอนไม่มีเน็ตหน้าจะหาย)
+// ผลยิงจำไว้ในเครื่องนี้เท่านั้น แยกตามวัน+รอบ+ร้าน
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
+import { normSku } from '@/lib/rounds';
+import { makeIndex, progress, verdict } from '@/lib/scan';
+import { toSeniorsoft } from '@/lib/returns';
+import { beep, listenUnlock } from '../returns/beep';
+import { saveAs, stamp } from '../returns/saveFile';
+
+const KEY = 'order-sync:scan-items';
+const FREE = 'free';
+const KEEP_DAYS = 7;
+const CACHE = 'order-sync-scan', CACHE_URL = '/api/scan/catalog';
+const when = (t) => (t ? new Date(t).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
+
+async function unpack(blob) {
+  return JSON.parse(await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).text());
+}
+// รายการสินค้าจำไว้ในเครื่อง ไฟล์กลางไม่เปลี่ยนก็ไม่โหลดใหม่ · ถามไม่ได้แต่มีของเดิม = ใช้ของเดิม
+async function loadCatalog() {
+  let box = null, old = null;
+  try { box = await caches.open(CACHE); const hit = await box.match(CACHE_URL); if (hit) old = await unpack(await hit.blob()); } catch { /* ไม่มีที่จำ */ }
+  try {
+    const res = await fetch(`${CACHE_URL}?v=${encodeURIComponent(old?.v || '')}`);
+    if (/json/.test(res.headers.get('content-type') || '')) {
+      const j = await res.json();
+      if (j.same && old) return old;
+      throw new Error(j.error || 'โหลดรายการสินค้าไม่สำเร็จ');
+    }
+    if (!res.ok) throw new Error('โหลดรายการสินค้าไม่สำเร็จ');
+    const blob = await res.blob();
+    const cat = await unpack(blob);
+    try { await box?.put(CACHE_URL, new Response(blob)); } catch { /* ที่เต็ม ไม่เป็นไร */ }
+    return cat;
+  } catch (e) {
+    if (old) return { ...old, stale: true };
+    throw e;
+  }
+}
+
+export default function ScanItems({ sheets, day, today, want }) {
+  const [cat, setCat] = useState(null);
+  const [catErr, setCatErr] = useState('');
+  const [store, setStore] = useState({});
+  const [ready, setReady] = useState(false);
+  const [ctx, setCtx] = useState(want || sheets[sheets.length - 1]?.id || FREE);
+  const [code, setCode] = useState('');
+  const [found, setFound] = useState([]);
+  const [sel, setSel] = useState(-1);
+  const [last, setLast] = useState(null);     // { title, sub, n, bad, force }
+  const [now, setNow] = useState('');         // แถวที่เพิ่งยิง
+  const [past, setPast] = useState([]);
+  const [msg, setMsg] = useState('');
+  const [out, setOut] = useState('');
+  const [sure, setSure] = useState(false);
+  const [loading, startLoad] = useTransition();
+  const input = useRef(null);
+  const timer = useRef(null);
+  const storeRef = useRef(store);             // ปืนยิงรัวกว่าที่ React วาดทัน ต้องอ่านค่าล่าสุดจากตรงนี้
+  const router = useRouter();
+
+  const ix = useMemo(() => (cat ? makeIndex(cat.items) : null), [cat]);
+  const sheet = sheets.find((s) => s.id === ctx) || null;
+  const cur = sheet ? ctx : FREE;
+  const rows = store[cur] || [];
+  const need = useMemo(() => (sheet ? new Map(sheet.need.map((n) => [n.k, n])) : null), [sheet]);
+
+  useEffect(() => {
+    try {
+      const s = JSON.parse(localStorage.getItem(KEY) || '{}');
+      const min = new Date(Date.now() - KEEP_DAYS * 86400000).toISOString().slice(0, 10);
+      const kept = Object.fromEntries(Object.entries(s).filter(([k]) => k === FREE || k.slice(0, 10) >= min));
+      storeRef.current = kept;
+      setStore(kept);
+    } catch { /* เริ่มใหม่ */ }
+    setReady(true);
+    loadCatalog().then(setCat, (e) => setCatErr(e.message));
+    return listenUnlock();
+  }, []);
+  useEffect(() => { if (cat) input.current?.focus(); }, [cat]);
+
+  // คลิกที่ว่างแล้วยิงต่อ ตัวอักษรต้องไม่หาย
+  useEffect(() => {
+    const on = (e) => {
+      if (!e.target.closest?.('input, textarea, button, a') && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) input.current?.focus();
+    };
+    document.addEventListener('keydown', on, true);
+    return () => document.removeEventListener('keydown', on, true);
+  }, []);
+
+  const write = useCallback((next) => {
+    storeRef.current = { ...storeRef.current, [cur]: next };
+    setStore(storeRef.current);
+    setSure(false); setOut(''); setMsg('');
+    try { localStorage.setItem(KEY, JSON.stringify(storeRef.current)); } catch { setMsg('เบราว์เซอร์นี้จำรายการไม่ได้ อย่ารีเฟรชหน้า'); }
+  }, [cur]);
+  const change = (fn) => {
+    const before = storeRef.current[cur] || [];
+    setPast((p) => [...p.slice(-49), before]);
+    write(fn(before));
+  };
+  const refocus = () => input.current?.focus();
+  const go = (id) => { setCtx(id); setPast([]); setLast(null); setNow(''); setMsg(''); setOut(''); setSure(false); setFound([]); setCode(''); refocus(); };
+
+  function add(it, qty, raw, force = false) {
+    const id = it ? it[0] : raw;
+    const k = normSku(id);
+    const have = (storeRef.current[cur] || []).find((r) => normSku(r.code) === k)?.q || 0;
+    const n = need?.get(k);
+    const name = it ? it[1] || it[0] : n?.name || raw;
+    if (need && !force) {
+      const v = verdict(n?.qty, have, qty);
+      if (v) {
+        const other = sheets.filter((s) => s.id !== cur && s.need.some((x) => x.k === k)).map((s) => `${s.n === sheet.n ? '' : `รอบ ${s.n} `}${s.name}`);
+        setLast({
+          bad: true, n: '✗', force: { it, qty, raw },
+          title: v === 'over' ? `เกิน! ต้องจัด ${n.qty} ชิ้น ยิงแล้ว ${have}` : it ? 'ผิดตัว! ไม่มีในใบจัดนี้' : `ไม่พบ ${raw}`,
+          sub: v === 'over' ? name : it ? `${name}${other.length ? ` · อยู่ใน ${other.join(', ')}` : ''}` : 'ไม่มีบาร์โค้ดหรือรหัสนี้ในระบบ',
+        });
+        beep('err');
+        return;
+      }
+    }
+    const q = have + qty;
+    const bad = !it && !n;
+    change((rs) => [{ code: id, name, price: it ? it[2] : null, bad, q }, ...rs.filter((r) => normSku(r.code) !== k)]);
+    setNow(k);
+    const full = need && progress(sheet.need, storeRef.current[cur]).left === 0;
+    setLast({
+      bad, title: bad ? `ไม่พบ ${raw}` : name, n: need ? `${q}/${n?.qty || 0}` : q,
+      sub: bad ? 'เก็บเป็นแถวแดงไว้แล้ว เช็กทีหลังได้' : full ? 'ครบทั้งใบแล้ว' : `${id}${qty > 1 ? ` · เพิ่ม ${qty} ชิ้น` : ''}`,
+    });
+    beep(bad ? 'err' : full ? 'save' : 'ok');
+  }
+
+  function enter(raw) {
+    clearTimeout(timer.current);
+    if (!ix) return;
+    const { qty, code: c } = ix.parse(raw);
+    if (!c) return;
+    // SKU ที่แพลตฟอร์มลงไว้แต่ไม่มีใน Seniorsoft ก็ยิง/พิมพ์ตามใบจัดได้
+    const it = ix.find(c) || (need?.has(normSku(c)) ? ix.bySku(c) : null);
+    const inNeed = !it && need?.get(normSku(c));
+    if (!it && !inNeed) {
+      const list = /^\d{8,}$/.test(c) ? [] : ix.search(c);
+      if (list.length) {
+        setCode(raw); setFound(list); setSel(-1);
+        setLast({ title: 'เลือกสินค้าจากรายการ', sub: 'รหัสไม่ครบ หรือตรงกับหลายตัว', n: '' });
+        refocus(); setTimeout(() => input.current?.select(), 0);
+        return;
+      }
+    }
+    add(it, qty, inNeed ? inNeed.sku : c);
+    setCode(''); setFound([]); setSel(-1);
+  }
+  const pick = (i) => { add(found[i], ix.parse(code).qty); setCode(''); setFound([]); setSel(-1); refocus(); };
+
+  function onType(v) {
+    setCode(v); setSel(-1);
+    clearTimeout(timer.current);
+    if (!v.trim()) { setFound([]); return; }
+    timer.current = setTimeout(() => { if (ix) setFound(ix.search(ix.parse(v).code)); }, 220);
+  }
+  function onKey(e) {
+    if (e.key === 'Enter') { e.preventDefault(); if (sel >= 0 && found[sel]) pick(sel); else enter(e.currentTarget.value); }
+    else if (e.key === 'Escape') setFound([]);
+    else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && found.length) {
+      e.preventDefault();
+      setSel((s) => (s + (e.key === 'ArrowDown' ? 1 : -1) + found.length) % found.length);
+    }
+  }
+
+  const setQty = (r, q) => {
+    const k = normSku(r.code);
+    setNow(k);
+    change((rs) => {
+      if (q <= 0) return rs.filter((x) => normSku(x.code) !== k);
+      if (rs.some((x) => normSku(x.code) === k)) return rs.map((x) => (normSku(x.code) === k ? { ...x, q } : x));
+      return [{ code: r.code, name: r.name, price: r.price ?? null, bad: false, q }, ...rs];
+    });
+  };
+
+  // โหมดรอบ: ที่เพิ่งยิงบนสุด → เกิน/ผิดตัว → ยังขาด → ครบแล้ว
+  const list = useMemo(() => {
+    if (!sheet) return rows;
+    const got = new Map(rows.map((r) => [normSku(r.code), r]));
+    const all = [
+      ...rows.map((r) => { const n = need.get(normSku(r.code)); return { ...r, need: n?.qty || 0, cancelled: n?.cancelled || 0 }; }),
+      ...sheet.need.filter((n) => !got.has(n.k)).map((n) => {
+        const it = n.sku ? ix?.bySku(n.sku) : null;
+        return { code: it?.[0] || n.sku || n.name, noSku: !n.sku, name: it?.[1] || (n.sku ? n.name : 'ไม่มี SKU บนแพลตฟอร์ม ต้องเช็คด้วยตา'), need: n.qty, cancelled: n.cancelled, q: 0 };
+      }),
+    ];
+    const rank = (r) => (normSku(r.code) === now ? 0 : r.q > r.need ? 1 : r.q < r.need ? 2 : 3);
+    return all.sort((a, b) => rank(a) - rank(b));
+  }, [sheet, need, rows, now, ix]);
+
+  const good = rows.filter((r) => !r.bad);
+  const nBad = rows.length - good.length;
+  const p = sheet ? progress(sheet.need, rows) : null;
+  const summary = p
+    ? `ยิงแล้ว ${p.ok}/${p.total} ชิ้น · ${p.left ? `เหลือ ${p.left}` : 'ครบ'}${p.extra ? ` · เกิน/ผิด ${p.extra}` : ''}`
+    : rows.length ? `${good.length} รหัส · ${good.reduce((s, r) => s + r.q, 0)} ชิ้น${nBad ? ` · ไม่พบ ${nBad}` : ''}` : 'รายการ';
+
+  async function copy() {
+    const t = [...good].reverse().map((r) => `${r.code}\t${r.q}`).join('\r\n');
+    try {
+      await navigator.clipboard.writeText(t);
+      setMsg(`คัดลอก ${good.length} รหัสแล้ว${nBad ? ` · ไม่รวมที่ไม่พบ ${nBad} รายการ ต้องจดแยก` : ''}`);
+    } catch { setOut(t); setMsg('คัดลอกอัตโนมัติไม่ได้ กด Ctrl+C จากกล่องด้านล่าง'); }
+    refocus();
+  }
+
+  // ไฟล์นำเข้า Seniorsoft รูปแบบเดียวกับของคืน: รหัส<TAB>จำนวน<TAB>(ว่าง) — ช่องที่ 3 เว้นไว้ ไม่เดาราคาขาย
+  async function saveTxt() {
+    const text = toSeniorsoft([...good].reverse().map((r) => ({ sku: r.code, qty: r.q })));
+    const name = `ยิงสินค้า-${sheet ? `รอบ${sheet.n}-${sheet.name.replace(/\s+/g, '-')}-` : ''}${stamp()}.txt`;
+    try {
+      const res = await saveAs(name, new Blob([text], { type: 'text/plain' }), { description: 'ไฟล์นำเข้า Seniorsoft', accept: { 'text/plain': ['.txt'] } });
+      if (!res.cancelled) setMsg(`บันทึก ${name} แล้ว ${good.length} รหัส${nBad ? ` · ไม่รวมที่ไม่พบ ${nBad} รายการ ต้องจดแยก` : ''}`);
+    } catch (e) { setMsg('บันทึกไฟล์ไม่สำเร็จ: ' + e.message); }
+    refocus();
+  }
+
+  return (
+    <div className="scn">
+      <div className="tabs">
+        <button className="tab" data-on={cur === FREE ? '1' : '0'} onClick={() => go(FREE)}>ยิงอิสระ</button>
+        {sheets.map((s) => {
+          const x = progress(s.need, (ready && store[s.id]) || []);
+          return (
+            <button key={s.id} className="tab rtab" data-plat={s.platform} data-on={cur === s.id ? '1' : '0'} onClick={() => go(s.id)}>
+              <span className="rdot" />รอบ {s.n} · {s.name} <b>{x.ok}/{x.total}</b>{!x.left && !x.extra && <span className="rgood">✓</span>}
+            </button>
+          );
+        })}
+        <button
+          className="btn" disabled={loading}
+          onClick={() => { if (!navigator.onLine) { setMsg('ไม่มีเน็ต ดึงรอบใหม่ไม่ได้ แต่ยิงต่อได้'); return; } startLoad(() => router.refresh()); refocus(); }}
+        >{loading ? 'กำลังดึง…' : 'ดึงรอบใหม่'}</button>
+      </div>
+      <div className="sub">
+        {day !== today && <b>รอบของวันที่ {day.split('-').reverse().join('/')} · </b>}
+        {catErr ? <span className="scn-err">{catErr} — รีเฟรชหน้าอีกครั้ง</span>
+          : !cat ? 'กำลังโหลดรายการสินค้า…'
+            : <>{cat.items.length.toLocaleString('th-TH')} รหัส · ST {when(cat.stAt)} · {cat.bcAt ? `บาร์โค้ด ${when(cat.bcAt)}` : <b className="scn-err">ไม่มีไฟล์บาร์โค้ดในส่วนกลาง ยิงได้เฉพาะรหัสสินค้า</b>}{cat.stale && ' · ใช้ข้อมูลที่จำไว้ในเครื่อง'}</>}
+        {' '}· หน้านี้ไม่ตัดสต็อกใน Seniorsoft · ผลยิงอยู่ในเครื่องนี้เท่านั้น
+      </div>
+
+      <div className="scn-in">
+        <input
+          ref={input} value={code} disabled={!ix} aria-label="ยิงบาร์โค้ดหรือพิมพ์รหัส" autoComplete="off" autoCapitalize="off" spellCheck={false}
+          placeholder="ยิงบาร์โค้ด หรือพิมพ์รหัส / ชื่อ แล้วกด Enter"
+          onChange={(e) => onType(e.target.value)} onKeyDown={onKey} onBlur={() => setTimeout(() => { if (document.activeElement !== input.current) setFound([]); }, 150)}
+        />
+        {found.length > 0 && (
+          <ul className="scn-sug" role="listbox">
+            {found.map((x, i) => (
+              <li key={x[0]} role="option" aria-selected={i === sel} ref={(el) => { if (el && i === sel) el.scrollIntoView({ block: 'nearest' }); }}
+                onMouseDown={(e) => { e.preventDefault(); pick(i); }}><b>{x[0]}</b> {x[1]}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div className="scn-last" data-bad={last?.bad ? '1' : '0'} role="status" aria-live="polite">
+        <div className="scn-t">
+          <strong>{last?.title || 'พร้อมยิง'}</strong>
+          <span>{last ? last.sub : sheet ? 'ยิงผิดตัวหรือเกิน จะร้องเตือนและยังไม่นับ · หลายชิ้นพิมพ์ 5*รหัส' : 'แป้นค้างภาษาไทยก็ยิงได้ · หลายชิ้นพิมพ์ 5*รหัส'}</span>
+        </div>
+        {last?.force && <button className="btn scn-force" onClick={() => { const f = last.force; add(f.it, f.qty, f.raw, true); refocus(); }}>นับเข้าไปด้วย</button>}
+        <div className="scn-n">{last?.n}</div>
+      </div>
+
+      <div className="scn-bar">
+        <b>{summary}</b>
+        <button className="btn" disabled={!past.length} onClick={() => { write(past[past.length - 1]); setPast((x) => x.slice(0, -1)); setLast(null); refocus(); }}>ย้อนกลับ</button>
+        <button className="btn" disabled={!rows.length} onBlur={() => setSure(false)} onClick={() => {
+          if (!sure) { setSure(true); return; }
+          change(() => []); setLast({ title: 'ล้างแล้ว', sub: 'กดย้อนกลับได้ถ้าล้างผิด', n: '' }); refocus();
+        }}>{sure ? 'กดอีกครั้งเพื่อล้าง' : 'ล้างรายการ'}</button>
+        <button className="btn dark" disabled={!good.length} onClick={copy}>คัดลอก รหัส + จำนวน</button>
+        <button className="btn dark" disabled={!good.length} onClick={saveTxt}>ไฟล์ Seniorsoft (.txt)</button>
+      </div>
+      {msg && <div className="note" role="status">{msg}</div>}
+      {out && <textarea className="scn-out" readOnly value={out} rows={8} onFocus={(e) => e.target.select()} autoFocus />}
+
+      {!list.length ? <div className="note">ยังไม่มีรายการ ยิงชิ้นแรกได้เลย</div> : (
+        <table className="scn-tb">
+          <thead><tr><th>สินค้า</th><th>{sheet ? 'สถานะ' : 'ราคาป้าย'}</th><th>จำนวน</th><th /></tr></thead>
+          <tbody>
+            {list.map((r) => {
+              const d = sheet ? r.need - r.q : 0;
+              const tone = r.bad || d < 0 ? 'bad' : normSku(r.code) === now ? 'now' : sheet && !d ? 'done' : '';
+              return (
+                <tr key={normSku(r.code)} data-tone={tone}>
+                  <td><div className="scn-c">{r.code}</div><div className="scn-nm">{r.bad ? 'ไม่พบในรายการสินค้า' : r.name}</div></td>
+                  <td>
+                    {sheet ? (
+                      <>
+                        <b className={d > 0 ? 'scn-short' : d < 0 ? 'scn-err' : 'scn-ok'}>{!r.need ? 'ผิดตัว' : d > 0 ? `ขาด ${d}` : d < 0 ? `เกิน ${-d}` : 'ครบ'}</b>
+                        <div className="scn-nm">ต้องจัด {r.need}{r.cancelled > 0 && <span className="scn-err"> · ยกเลิก {r.cancelled}</span>}</div>
+                      </>
+                    ) : r.price ? r.price.toLocaleString('th-TH') : '–'}
+                  </td>
+                  <td>{!r.noSku && (
+                    <div className="scn-q">
+                      <button className="btn" disabled={!r.q} aria-label={`ลด ${r.code}`} onClick={() => { setQty(r, r.q - 1); refocus(); }}>−</button>
+                      <QtyBox key={r.q} r={r} onQty={(q) => setQty(r, q)} onScan={enter} refocus={refocus} />
+                      <button className="btn" aria-label={`เพิ่ม ${r.code}`} onClick={() => { setQty(r, r.q + 1); refocus(); }}>+</button>
+                    </div>
+                  )}</td>
+                  <td>{r.q > 0 && <button className="btn scn-err" aria-label={`ลบ ${r.code}`} onClick={() => { setQty(r, 0); refocus(); }}>ลบ</button>}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+// ช่องจำนวน — ยิงตอนเคอร์เซอร์ค้างอยู่ในนี้: ยาวเกิน 3 หลักหรือมีตัวอักษร = บาร์โค้ด ไม่ใช่จำนวน
+function QtyBox({ r, onQty, onScan, refocus }) {
+  const [v, setV] = useState(String(r.q));
+  const isQty = (s) => /^\d{1,3}$/.test(s.trim());
+  const skip = useRef(false);
+  return (
+    <input
+      value={v} inputMode="numeric" aria-label={`จำนวน ${r.code}`} onChange={(e) => setV(e.target.value)} onFocus={(e) => e.target.select()}
+      onKeyDown={(e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        skip.current = true;
+        if (isQty(v)) { if (Number(v) !== r.q) onQty(Number(v)); } else { setV(String(r.q)); onScan(v); }
+        refocus();
+      }}
+      onBlur={() => {
+        if (skip.current) { skip.current = false; return; }
+        if (isQty(v) && Number(v) !== r.q) onQty(Number(v)); else setV(String(r.q));
+      }}
+    />
+  );
+}
