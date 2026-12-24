@@ -289,9 +289,10 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
     refocus();
   }
 
-  // ไฟล์นำเข้า Seniorsoft รูปแบบเดียวกับของคืน: รหัส<TAB>จำนวน<TAB>(ว่าง) — ช่องที่ 3 เว้นไว้ ไม่เดาราคาขาย
+  // ไฟล์นำเข้า Seniorsoft (เอกสารจ่าย): รหัส<TAB>จำนวน<TAB>ราคาระดับ 0 (ราคาป้ายจาก ST) — Mos สั่ง 24/12/69 ให้ใส่ระดับ 0 ไม่มีราคา = เว้นว่าง
+  const ssRows = (rs) => [...rs].reverse().map((r) => ({ sku: r.code, qty: r.q, cost: Number(r.price) > 0 ? Number(r.price) : null }));
   async function saveTxt() {
-    const text = toSeniorsoft([...fresh].reverse().map((r) => ({ sku: r.code, qty: r.q })));
+    const text = toSeniorsoft(ssRows(fresh));
     const name = `ยิงสินค้า-${sheet ? `รอบ${sheet.n}-${sheet.name.replace(/\s+/g, '-')}-` : ''}${stamp()}.txt`;
     try {
       const res = await saveAs(name, new Blob([text], { type: 'text/plain' }), { description: 'ไฟล์นำเข้า Seniorsoft', accept: { 'text/plain': ['.txt'] } });
@@ -314,7 +315,7 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
     const list = roundFiles.map(({ s, f }) => ({
       s, f,
       name: `ยิงสินค้า-รอบ${s.n}-${s.name.replace(/\s+/g, '-')}-${st}.txt`,
-      blob: new Blob([toSeniorsoft([...f].reverse().map((r) => ({ sku: r.code, qty: r.q })))], { type: 'text/plain' }),
+      blob: new Blob([toSeniorsoft(ssRows(f))], { type: 'text/plain' }),
     }));
     // ร้านที่เคยออกไฟล์แล้วหลัง R02.102 ล่าสุด — ถ้านำเข้าไปแล้วจะตัดสต็อกซ้ำ
     const again = list.filter(({ s }) => files[s.id] && (!sns || Date.parse(files[s.id].at) > Date.parse(sns.at))).map(({ s }) => s.name);
