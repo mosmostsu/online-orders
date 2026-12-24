@@ -273,7 +273,7 @@ export default function RoundView({ rounds, st, day, dayText, dayNav, initialRou
         {dayNav}
         <R02Upload day={day} round={round.n} value={sns} onChange={setSns} initial={r02} />
         {!isAll && (
-          <Link className="btn" prefetch={false} href={`/scan?d=${day}&r=${round.n}&s=${encodeURIComponent(cur.key)}`} title="ยิงบาร์โค้ดเทียบกับของที่ต้องจัดของร้านนี้">ยิงเทียบรอบนี้</Link>
+          <Link className="btn" prefetch={null} href={`/scan?d=${day}&r=${round.n}&s=${encodeURIComponent(cur.key)}`} title="ยิงบาร์โค้ดเทียบกับของที่ต้องจัดของร้านนี้">ยิงเทียบรอบนี้</Link>
         )}
       </div>
       <div className="tabs rnums">
