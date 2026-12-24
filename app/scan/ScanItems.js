@@ -15,7 +15,7 @@ import R02Upload from '../round/R02Upload';
 import useSharedScan, { FREE } from './useSharedScan';
 import { toSeniorsoft } from '@/lib/returns';
 import { beep, listenUnlock } from '../returns/beep';
-import { saveAs, stamp } from '../returns/saveFile';
+import { saveAs, saveManyToFolder, stamp } from '../returns/saveFile';
 
 const SEEN_KEY = 'order-sync:scan-r02';   // ใบไหนเติมจาก R02 รุ่นไหนไปแล้ว
 const NONE = new Map();
@@ -303,6 +303,32 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
     refocus();
   }
 
+  // ทุกร้านในรอบนี้ กดครั้งเดียว ได้ไฟล์แยกร้านละไฟล์ — เอาเฉพาะร้านที่ยิงแล้ว (มีของที่ยังไม่ลง Seniorsoft)
+  const roundFiles = sheet ? sheets.filter((s) => s.n === sheet.n).map((s) => {
+    const f = toBook(((ready && store[s.id]) || []), snsAll.get(s.id) || NONE);
+    return { s, f };
+  }).filter((x) => x.f.length) : [];
+  async function saveAllTxt() {
+    if (!roundFiles.length) return;
+    const st = stamp();
+    const list = roundFiles.map(({ s, f }) => ({
+      s, f,
+      name: `ยิงสินค้า-รอบ${s.n}-${s.name.replace(/\s+/g, '-')}-${st}.txt`,
+      blob: new Blob([toSeniorsoft([...f].reverse().map((r) => ({ sku: r.code, qty: r.q })))], { type: 'text/plain' }),
+    }));
+    // ร้านที่เคยออกไฟล์แล้วหลัง R02.102 ล่าสุด — ถ้านำเข้าไปแล้วจะตัดสต็อกซ้ำ
+    const again = list.filter(({ s }) => files[s.id] && (!sns || Date.parse(files[s.id].at) > Date.parse(sns.at))).map(({ s }) => s.name);
+    try {
+      const res = await saveManyToFolder(list.map(({ name, blob }) => ({ name, blob })));
+      if (!res.cancelled) {
+        list.forEach(({ s, f }) => logFile(s.id, `ไฟล์ .txt ${pieces(f)} ชิ้น (ออกพร้อมกันทุกร้าน)`));
+        setMsg(`บันทึก ${list.length} ไฟล์ลง ${res.where} แล้ว: ${list.map(({ s, f }) => `${s.name} ${pieces(f)} ชิ้น`).join(' · ')}`
+          + (again.length ? ` · ระวัง: ${again.join(', ')} เคยออกไฟล์ไปแล้ว ถ้านำเข้า Seniorsoft แล้ว อย่านำเข้าซ้ำ` : ''));
+      }
+    } catch (e) { setMsg('บันทึกไฟล์ไม่สำเร็จ: ' + e.message); }
+    refocus();
+  }
+
   return (
     <div className="scn">
       <div className="tabs rnums">
@@ -377,6 +403,12 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
         }}>{sure ? (sheet && net !== 'local' ? 'กดอีกครั้ง ล้างทุกเครื่อง' : 'กดอีกครั้งเพื่อล้าง') : 'ล้างรายการ'}</button>
         <button className="btn dark" disabled={!fresh.length} onClick={copy}>คัดลอก รหัส + จำนวน</button>
         <button className="btn dark" disabled={!fresh.length} onClick={saveTxt}>ไฟล์ Seniorsoft (.txt)</button>
+        {sheet && (
+          <button className="btn dark" disabled={!roundFiles.length} onClick={saveAllTxt}
+            title={roundFiles.length ? `ได้ ${roundFiles.length} ไฟล์: ${roundFiles.map(({ s }) => s.name).join(', ')}` : 'ยังไม่มีร้านไหนในรอบนี้ที่ยิงแล้ว'}>
+            ไฟล์ Seniorsoft ทุกร้านรอบ {sheet.n}{roundFiles.length ? ` (${roundFiles.length} ไฟล์)` : ''}
+          </button>
+        )}
       </div>
       {sheet && files[cur] && fresh.length > 0 && (!sns || Date.parse(files[cur].at) > Date.parse(sns.at)) && (
         <div className="note scn-fill"><span>ใบนี้ออกไปแล้วเมื่อ <b>{hhmm(files[cur].at)} น.</b> ({files[cur].name}) ถ้านำเข้า Seniorsoft แล้ว ให้อัป R02.102 ใหม่ก่อนออกซ้ำ ไม่งั้นตัดสต็อกสองรอบ</span></div>

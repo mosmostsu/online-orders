@@ -116,5 +116,41 @@ export async function saveToSync(name, blob) {
   }
 }
 
+// เขียนหลายไฟล์ลงโฟลเดอร์เดียวในการกดครั้งเดียว (หน้า /scan ปุ่มออกไฟล์ทุกร้าน)
+//   ถามเลือกโฟลเดอร์ครั้งแรก แล้วจำไว้ (key แยกจากโฟลเดอร์ sync ของหน้าคืนสินค้า)
+//   เบราว์เซอร์ที่เลือกโฟลเดอร์ไม่ได้ = ดาวน์โหลดทีละไฟล์ (อาจถาม "อนุญาตให้ดาวน์โหลดหลายไฟล์" ครั้งแรก)
+// files = [{ name, blob }] → { where, names } · { cancelled:true }
+export async function saveManyToFolder(files, key = 'scan-export-dir') {
+  if (!canPickFolder()) {
+    for (const f of files) { download(f.name, f.blob); await new Promise((r) => setTimeout(r, 300)); }
+    return { where: 'โฟลเดอร์ดาวน์โหลด', names: files.map((f) => f.name) };
+  }
+  try {
+    let dir = null;
+    try { dir = await idbGet(key); } catch { /* ไม่มีที่จำ */ }
+    if (dir) {
+      const opt = { mode: 'readwrite' };
+      if ((await dir.queryPermission(opt)) !== 'granted' && (await dir.requestPermission(opt)) !== 'granted') dir = null;
+    }
+    if (!dir) {
+      dir = await window.showDirectoryPicker({ id: key, mode: 'readwrite' });
+      try { await idbSet(key, dir); } catch { /* จำไม่ได้ ครั้งหน้าถามใหม่ */ }
+    }
+    const names = [];
+    for (const f of files) {
+      const finalName = await freeName(dir, f.name);
+      const h = await dir.getFileHandle(finalName, { create: true });
+      const w = await h.createWritable();
+      await w.write(f.blob);
+      await w.close();
+      names.push(finalName);
+    }
+    return { where: dir.name, names };
+  } catch (e) {
+    if (isAbort(e)) return { cancelled: true };
+    throw e;
+  }
+}
+
 // เวลาไทยสำหรับชื่อไฟล์ เช่น 20261126-1530
 export const stamp = () => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 16).replace(/-/g, '').replace('T', '-').replace(':', '');
