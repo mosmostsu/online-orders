@@ -27,9 +27,11 @@ async function unpack(blob) {
   return JSON.parse(await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).text());
 }
 // รายการสินค้าจำไว้ในเครื่อง ไฟล์กลางไม่เปลี่ยนก็ไม่โหลดใหม่ · ถามไม่ได้แต่มีของเดิม = ใช้ของเดิม
-async function loadCatalog() {
+// ทำก้อนใหม่ฝั่งเซิร์ฟเวอร์กินเวลาเกิน 10 วิ → มีของเดิมให้ใช้ยิงก่อนเลย (onOld) ของใหม่มาแล้วค่อยสลับ
+async function loadCatalog(onOld) {
   let box = null, old = null;
   try { box = await caches.open(CACHE); const hit = await box.match(CACHE_URL); if (hit) old = await unpack(await hit.blob()); } catch { /* ไม่มีที่จำ */ }
+  if (old) onOld?.({ ...old, checking: true });
   try {
     const res = await fetch(`${CACHE_URL}?v=${encodeURIComponent(old?.v || '')}`);
     if (/json/.test(res.headers.get('content-type') || '')) {
@@ -79,7 +81,7 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
   const storeRef = useRef(store);             // ปืนยิงรัวกว่าที่ React วาดทัน ต้องอ่านค่าล่าสุดจากตรงนี้
   const router = useRouter();
 
-  const ix = useMemo(() => (cat ? makeIndex(cat.items) : null), [cat]);
+  const ix = useMemo(() => (cat ? makeIndex(cat.items) : null), [cat?.items]);
   const sheet = sheets.find((s) => s.id === ctx) || null;
   const cur = sheet ? ctx : FREE;
   const rows = store[cur] || [];
@@ -118,7 +120,7 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
       localStorage.setItem(KEY, JSON.stringify(next));
       localStorage.setItem(SEEN_KEY, JSON.stringify(Object.fromEntries(Object.entries(seen).slice(-60))));
     } catch { /* ไม่เป็นไร */ }
-  }, [ready, cat, snsAll]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ready, ix, snsAll]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     try {
@@ -129,10 +131,10 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
       setStore(kept);
     } catch { /* เริ่มใหม่ */ }
     setReady(true);
-    loadCatalog().then(setCat, (e) => setCatErr(e.message));
+    loadCatalog(setCat).then(setCat, (e) => setCatErr(e.message));
     return listenUnlock();
   }, []);
-  useEffect(() => { if (cat) input.current?.focus(); }, [cat]);
+  useEffect(() => { if (ix) input.current?.focus(); }, [!!ix]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // คลิกที่ว่างแล้วยิงต่อ ตัวอักษรต้องไม่หาย
   useEffect(() => {
@@ -325,7 +327,7 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
         {day !== today && <b>รอบของวันที่ {day.split('-').reverse().join('/')} · </b>}
         {catErr ? <span className="scn-err">{catErr} — รีเฟรชหน้าอีกครั้ง</span>
           : !cat ? 'กำลังโหลดรายการสินค้า…'
-            : <>{cat.items.length.toLocaleString('th-TH')} รหัส · ST {when(cat.stAt)} · {cat.bcAt ? `บาร์โค้ด ${when(cat.bcAt)}` : <b className="scn-err">ไม่มีไฟล์บาร์โค้ดในส่วนกลาง ยิงได้เฉพาะรหัสสินค้า</b>}{cat.stale && ' · ใช้ข้อมูลที่จำไว้ในเครื่อง'}</>}
+            : <>{cat.items.length.toLocaleString('th-TH')} รหัส · ST {when(cat.stAt)} · {cat.bcAt ? `บาร์โค้ด ${when(cat.bcAt)}` : <b className="scn-err">ไม่มีไฟล์บาร์โค้ดในส่วนกลาง ยิงได้เฉพาะรหัสสินค้า</b>}{cat.checking && ' · กำลังเช็คไฟล์ใหม่…'}{cat.stale && ' · ใช้ข้อมูลที่จำไว้ในเครื่อง'}</>}
         {' '}· หน้านี้ไม่ตัดสต็อกใน Seniorsoft · ผลยิงอยู่ในเครื่องนี้เท่านั้น{sns && ' · ไฟล์/คัดลอกหักที่ลง Seniorsoft แล้วตาม R02.102 ให้'}
       </div>
 
