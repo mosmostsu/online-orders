@@ -28,9 +28,17 @@ async function unpack(blob) {
 }
 // รายการสินค้าจำไว้ในเครื่อง ไฟล์กลางไม่เปลี่ยนก็ไม่โหลดใหม่ · ถามไม่ได้แต่มีของเดิม = ใช้ของเดิม
 // ทำก้อนใหม่ฝั่งเซิร์ฟเวอร์กินเวลาเกิน 10 วิ → มีของเดิมให้ใช้ยิงก่อนเลย (onOld) ของใหม่มาแล้วค่อยสลับ
+let kept = null;        // ของรอบก่อนในแท็บนี้ + ตัวค้นหา — สลับหน้าไปมาไม่ต้องแกะไฟล์/ทำดัชนีใหม่ (หน้าค้าง ~0.3 วิ)
+let keptIx = null;
+const indexOf = (items) => (keptIx?.items === items ? keptIx.ix : (keptIx = { items, ix: makeIndex(items) }).ix);
 async function loadCatalog(onOld) {
-  let box = null, old = null;
-  try { box = await caches.open(CACHE); const hit = await box.match(CACHE_URL); if (hit) old = await unpack(await hit.blob()); } catch { /* ไม่มีที่จำ */ }
+  const c = await loadCatalog0(onOld);
+  kept = c;
+  return c;
+}
+async function loadCatalog0(onOld) {
+  let box = null, old = kept;
+  try { box = await caches.open(CACHE); const hit = !old && await box.match(CACHE_URL); if (hit) old = await unpack(await hit.blob()); } catch { /* ไม่มีที่จำ */ }
   if (old) onOld?.({ ...old, checking: true });
   try {
     const res = await fetch(`${CACHE_URL}?v=${encodeURIComponent(old?.v || '')}`);
@@ -58,7 +66,7 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
     name: `${PLATFORM_LABEL[x.platform] || x.platform} ${x.shop}`, need: needOf(x.orders),
   }))), [rounds, day]);
   const [sns, setSns] = useState(null);       // ผล R02.102 ของวัน (ตัวเดียวกับหน้า /round)
-  const [cat, setCat] = useState(null);
+  const [cat, setCat] = useState(() => (kept ? { ...kept, checking: true } : null));
   const [catErr, setCatErr] = useState('');
   const [store, setStore] = useState({});
   const [ready, setReady] = useState(false);
@@ -81,7 +89,7 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
   const storeRef = useRef(store);             // ปืนยิงรัวกว่าที่ React วาดทัน ต้องอ่านค่าล่าสุดจากตรงนี้
   const router = useRouter();
 
-  const ix = useMemo(() => (cat ? makeIndex(cat.items) : null), [cat?.items]);
+  const ix = useMemo(() => (cat ? indexOf(cat.items) : null), [cat?.items]);
   const sheet = sheets.find((s) => s.id === ctx) || null;
   const cur = sheet ? ctx : FREE;
   const rows = store[cur] || [];
