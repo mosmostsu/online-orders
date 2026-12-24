@@ -3,23 +3,22 @@
 //   โหมดรอบ: ผิดตัว/เกิน = ร้องเตือน ยังไม่นับ จนกว่าจะกด "นับเข้าไปด้วย" (ส่งของแทน)
 //   ยิงอิสระ: นับทุกอย่าง ไม่พบก็เก็บเป็นแถวแดง
 // เปิดหน้าติดแล้วทำงานในเบราว์เซอร์ทั้งหมด เน็ตหลุดก็ยิงต่อได้ (ห้ามใส่ AutoRefresh — รีเฟรชตอนไม่มีเน็ตหน้าจะหาย)
-// ผลยิงจำไว้ในเครื่องนี้เท่านั้น แยกตามวัน+รอบ+ร้าน
-import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
+// ผลยิงของแต่ละใบ (วัน+รอบ+ร้าน) รวมทุกเครื่อง ดู useSharedScan.js · ยิงอิสระอยู่ในเครื่องนี้เท่านั้น
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { normSku } from '@/lib/rounds';
 import { fillBooked, makeIndex, needOf, progress, toBook, verdict } from '@/lib/scan';
+import { applyEvents } from '@/lib/scanSync';
 import { assignDay, checkShop } from '@/lib/r02';
 import { PLATFORM_LABEL } from '@/lib/shopGroups';
 import R02Upload from '../round/R02Upload';
+import useSharedScan, { FREE } from './useSharedScan';
 import { toSeniorsoft } from '@/lib/returns';
 import { beep, listenUnlock } from '../returns/beep';
 import { saveAs, stamp } from '../returns/saveFile';
 
-const KEY = 'order-sync:scan-items';
 const SEEN_KEY = 'order-sync:scan-r02';   // ใบไหนเติมจาก R02 รุ่นไหนไปแล้ว
-const FREE = 'free';
 const NONE = new Map();
-const KEEP_DAYS = 7;
 const CACHE = 'order-sync-scan', CACHE_URL = '/api/scan/catalog';
 const when = (t) => (t ? new Date(t).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 
@@ -68,8 +67,7 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
   const [sns, setSns] = useState(null);       // ผล R02.102 ของวัน (ตัวเดียวกับหน้า /round)
   const [cat, setCat] = useState(() => (kept ? { ...kept, checking: true } : null));
   const [catErr, setCatErr] = useState('');
-  const [store, setStore] = useState({});
-  const [ready, setReady] = useState(false);
+  const { store, storeRef, ready, net, files, pending, saveErr, commit, logFile, sync } = useSharedScan(day);
   const [ctx, setCtx] = useState(() => {
     const inRound = sheets.filter((s) => String(s.n) === String(wantRound));
     return (inRound.find((s) => s.key === wantShop) || inRound[0] || sheets.filter((s) => s.n === rounds[rounds.length - 1]?.n)[0])?.id || FREE;
@@ -86,7 +84,6 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
   const [loading, startLoad] = useTransition();
   const input = useRef(null);
   const timer = useRef(null);
-  const storeRef = useRef(store);             // ปืนยิงรัวกว่าที่ React วาดทัน ต้องอ่านค่าล่าสุดจากตรงนี้
   const router = useRouter();
 
   const ix = useMemo(() => (cat ? indexOf(cat.items) : null), [cat?.items]);
@@ -111,34 +108,22 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
 
   // R02.102 มาใหม่ → เติมที่ลงแล้วให้ทุกใบเอง (ครั้งเดียวต่อไฟล์/การแก้ จะได้ล้างแล้วยิงตรวจใหม่ได้ ไม่โดนเติมกลับ)
   useEffect(() => {
-    if (!ready || !cat || !sns || !snsAll.size) return;
+    // รอคุยกับเซิร์ฟเวอร์ก่อน ไม่งั้นเติมทับของที่เครื่องอื่นยิงไว้แล้ว
+    if (!ready || !cat || !sns || !snsAll.size || (net !== 'ok' && net !== 'local')) return;
     let seen = {};
     try { seen = JSON.parse(localStorage.getItem(SEEN_KEY) || '{}'); } catch { /* ไม่เป็นไร */ }
-    const next = { ...storeRef.current };
     for (const s of sheets) {
       // จำนวนที่ต้องจัดอาจเพิ่มหลังอัปไฟล์ (กดส่งเพิ่ม) จึงนับเป็นคนละรุ่น
       const v = `${sns.updated_at || sns.at}|${s.need.reduce((t, n) => t + n.qty, 0)}`;
       if (seen[s.id] === v) continue;
-      next[s.id] = fillBooked(next[s.id] || [], s.need, snsAll.get(s.id) || NONE, ix.bySku);
+      // id คงที่ต่อรุ่น — ทุกเครื่องเติมเหมือนกัน นับครั้งเดียว และล้างแล้วเครื่องอื่นไม่เติมกลับ
+      commit(s.id, fillBooked(storeRef.current[s.id] || [], s.need, snsAll.get(s.id) || NONE, ix.bySku), (k) => `r02|${s.id}|${v}|${k}`);
       seen[s.id] = v;
     }
-    storeRef.current = next;
-    setStore(next);
-    try {
-      localStorage.setItem(KEY, JSON.stringify(next));
-      localStorage.setItem(SEEN_KEY, JSON.stringify(Object.fromEntries(Object.entries(seen).slice(-60))));
-    } catch { /* ไม่เป็นไร */ }
-  }, [ready, ix, snsAll]);   // eslint-disable-line react-hooks/exhaustive-deps
+    try { localStorage.setItem(SEEN_KEY, JSON.stringify(Object.fromEntries(Object.entries(seen).slice(-60)))); } catch { /* ไม่เป็นไร */ }
+  }, [ready, ix, snsAll, net]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    try {
-      const s = JSON.parse(localStorage.getItem(KEY) || '{}');
-      const min = new Date(Date.now() - KEEP_DAYS * 86400000).toISOString().slice(0, 10);
-      const kept = Object.fromEntries(Object.entries(s).filter(([k]) => k === FREE || k.slice(0, 10) >= min));
-      storeRef.current = kept;
-      setStore(kept);
-    } catch { /* เริ่มใหม่ */ }
-    setReady(true);
     loadCatalog(setCat).then(setCat, (e) => setCatErr(e.message));
     return listenUnlock();
   }, []);
@@ -153,16 +138,17 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
     return () => document.removeEventListener('keydown', on, true);
   }, []);
 
-  const write = useCallback((next) => {
-    storeRef.current = { ...storeRef.current, [cur]: next };
-    setStore(storeRef.current);
-    setSure(false); setOut(''); setMsg('');
-    try { localStorage.setItem(KEY, JSON.stringify(storeRef.current)); } catch { setMsg('เบราว์เซอร์นี้จำรายการไม่ได้ อย่ารีเฟรชหน้า'); }
-  }, [cur]);
+  const clean = () => { setSure(false); setOut(''); setMsg(''); };
   const change = (fn) => {
-    const before = storeRef.current[cur] || [];
-    setPast((p) => [...p.slice(-49), before]);
-    write(fn(before));
+    const deltas = commit(cur, fn(storeRef.current[cur] || []));
+    if (deltas.length) setPast((p) => [...p.slice(-49), deltas]);
+    clean();
+  };
+  // ย้อนเฉพาะที่เครื่องนี้ทำ (หักส่วนต่างกลับ) ไม่ไปย้อนของที่เครื่องอื่นยิงเข้ามาระหว่างนั้น
+  const undo = () => {
+    const d = past[past.length - 1];
+    commit(cur, applyEvents(storeRef.current[cur] || [], d.map((e) => ({ ...e, delta: -e.delta }))));
+    setPast((x) => x.slice(0, -1)); setLast(null); clean(); refocus();
   };
   const refocus = () => input.current?.focus();
   const go = (id) => { setCtx(id); setPast([]); setLast(null); setNow(''); setMsg(''); setOut(''); setSure(false); setFound([]); setCode(''); refocus(); };
@@ -288,6 +274,7 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
   function refresh() {
     if (!navigator.onLine) { setMsg('ไม่มีเน็ต ดึงข้อมูลใหม่ไม่ได้ แต่ยิงต่อได้'); return; }
     startLoad(() => router.refresh());
+    sync();
     loadCatalog().then((c) => { setCat((old) => (old?.v === c.v ? old : c)); setCatErr(''); }, (e) => { if (!cat) setCatErr(e.message); });
     refocus();
   }
@@ -297,6 +284,7 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
     try {
       await navigator.clipboard.writeText(t);
       setMsg(`คัดลอก ${fresh.length} รหัสแล้ว${tail}`);
+      if (sheet) logFile(cur, `คัดลอก ${pieces(fresh)} ชิ้น`);
     } catch { setOut(t); setMsg('คัดลอกอัตโนมัติไม่ได้ กด Ctrl+C จากกล่องด้านล่าง'); }
     refocus();
   }
@@ -307,7 +295,10 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
     const name = `ยิงสินค้า-${sheet ? `รอบ${sheet.n}-${sheet.name.replace(/\s+/g, '-')}-` : ''}${stamp()}.txt`;
     try {
       const res = await saveAs(name, new Blob([text], { type: 'text/plain' }), { description: 'ไฟล์นำเข้า Seniorsoft', accept: { 'text/plain': ['.txt'] } });
-      if (!res.cancelled) setMsg(`บันทึก ${name} แล้ว ${fresh.length} รหัส${tail}`);
+      if (!res.cancelled) {
+        setMsg(`บันทึก ${name} แล้ว ${fresh.length} รหัส${tail}`);
+        if (sheet) logFile(cur, `ไฟล์ .txt ${pieces(fresh)} ชิ้น`);
+      }
     } catch (e) { setMsg('บันทึกไฟล์ไม่สำเร็จ: ' + e.message); }
     refocus();
   }
@@ -349,7 +340,7 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
         {catErr ? <span className="scn-err">{catErr} — รีเฟรชหน้าอีกครั้ง</span>
           : !cat ? 'กำลังโหลดรายการสินค้า…'
             : <>{cat.items.length.toLocaleString('th-TH')} รหัส · ST {when(cat.stAt)} · {cat.bcAt ? `บาร์โค้ด ${when(cat.bcAt)}` : <b className="scn-err">ไม่มีไฟล์บาร์โค้ดในส่วนกลาง ยิงได้เฉพาะรหัสสินค้า</b>}{cat.checking && ' · กำลังเช็คไฟล์ใหม่…'}{cat.stale && ' · ใช้ข้อมูลที่จำไว้ในเครื่อง'}</>}
-        {' '}· หน้านี้ไม่ตัดสต็อกใน Seniorsoft · ผลยิงอยู่ในเครื่องนี้เท่านั้น{sns && ' · ไฟล์/คัดลอกหักที่ลง Seniorsoft แล้วตาม R02.102 ให้'}
+        {' '}· หน้านี้ไม่ตัดสต็อกใน Seniorsoft · {!sheet || net === 'local' ? 'ผลยิงอยู่ในเครื่องนี้เท่านั้น' : net === 'off' ? <b className="scn-err">ยังส่งขึ้นไม่ได้{pending ? ` ค้าง ${pending} รายการ` : ''} ยิงต่อได้ ต่อเน็ตแล้วส่งเอง</b> : net === 'wait' ? 'กำลังเชื่อมผลยิงกับเครื่องอื่น…' : <span className="scn-ok">ผลยิงรวมทุกเครื่อง</span>}{saveErr && <b className="scn-err"> · เบราว์เซอร์นี้จำรายการไม่ได้ อย่ารีเฟรชหน้า</b>}{sns && ' · ไฟล์/คัดลอกหักที่ลง Seniorsoft แล้วตาม R02.102 ให้'}
       </div>
 
       <div className="scn-in">
@@ -379,14 +370,17 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
 
       <div className="scn-bar">
         <b>{summary}</b>
-        <button className="btn" disabled={!past.length} onClick={() => { write(past[past.length - 1]); setPast((x) => x.slice(0, -1)); setLast(null); refocus(); }}>ย้อนกลับ</button>
+        <button className="btn" disabled={!past.length} onClick={undo}>ย้อนกลับ</button>
         <button className="btn" disabled={!rows.length} onBlur={() => setSure(false)} onClick={() => {
           if (!sure) { setSure(true); return; }
           change(() => []); setLast({ title: 'ล้างแล้ว', sub: 'กดย้อนกลับได้ถ้าล้างผิด', n: '' }); refocus();
-        }}>{sure ? 'กดอีกครั้งเพื่อล้าง' : 'ล้างรายการ'}</button>
+        }}>{sure ? (sheet && net !== 'local' ? 'กดอีกครั้ง ล้างทุกเครื่อง' : 'กดอีกครั้งเพื่อล้าง') : 'ล้างรายการ'}</button>
         <button className="btn dark" disabled={!fresh.length} onClick={copy}>คัดลอก รหัส + จำนวน</button>
         <button className="btn dark" disabled={!fresh.length} onClick={saveTxt}>ไฟล์ Seniorsoft (.txt)</button>
       </div>
+      {sheet && files[cur] && fresh.length > 0 && (!sns || Date.parse(files[cur].at) > Date.parse(sns.at)) && (
+        <div className="note scn-fill"><span>ใบนี้ออกไปแล้วเมื่อ <b>{hhmm(files[cur].at)} น.</b> ({files[cur].name}) ถ้านำเข้า Seniorsoft แล้ว ให้อัป R02.102 ใหม่ก่อนออกซ้ำ ไม่งั้นตัดสต็อกสองรอบ</span></div>
+      )}
       {canFill > 0 && (
         <div className="note scn-fill">
           <span>ลง Seniorsoft แล้วตาม R02.102 แต่ยังไม่ได้นับในหน้านี้ {canFill} ชิ้น</span>
