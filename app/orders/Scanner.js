@@ -2,6 +2,33 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { stopScanner } from '@/lib/stopScanner';
+import { ANGLES, readAtAngle, toGray } from '@/lib/readCode128';
+
+// อ่านแท่งจากภาพ (วิดีโอหรือรูปนิ่ง) ทีละไม่เกิน ms มิลลิวินาที จอจะได้ไม่ค้าง — คืนโค้ดเมื่ออ่านตรงกัน 2 เส้น
+function makeBarReader() {
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const votes = new Map();
+  let turn = 0;
+  return function read(src, sw, sh, { from = 0, to = 1, max = 1920, ms = 60 } = {}) {
+    const k = Math.min(1, max / Math.max(sw, sh));
+    const top = Math.round(sh * from), part = Math.round(sh * (to - from));
+    const w = Math.round(sw * k), h = Math.round(part * k);
+    if (!w || !h) return null;
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    ctx.drawImage(src, 0, top, sw, part, 0, 0, w, h);
+    const gray = toGray(ctx.getImageData(0, 0, w, h).data);
+    const end = performance.now() + ms;
+    for (let i = 0; i < ANGLES.length && performance.now() < end; i++) {
+      for (const code of readAtAngle(gray, w, h, ANGLES[turn++ % ANGLES.length])) {
+        const n = (votes.get(code) || 0) + 1;
+        if (n >= 2) return code;
+        votes.set(code, n);
+      }
+    }
+    return null;
+  };
+}
 
 // สแกนบาร์โค้ด/QR บนใบปะหน้าแล้วเปิดออเดอร์นั้นทันที
 // iPhone ใช้เครื่องมือของ Safari ข้างในแม้เปิดด้วย Chrome จึงไม่มีตัวอ่านบาร์โค้ดของระบบให้ใช้
@@ -15,6 +42,7 @@ export default function Scanner({ onCode = null } = {}) {
   const [torch, setTorch] = useState(null);   // null = เครื่องไม่มีไฟฉายให้สั่ง
   const scannerRef = useRef(null);
   const hintRef = useRef(null);
+  const barRef = useRef(null);     // รอบอ่านบาร์โค้ดแท่งจากภาพเต็ม
   const doneRef = useRef(false);   // อ่านได้แล้วครั้งหนึ่ง ไม่ต้องทำซ้ำ
   const tries = useRef(0);
   const [tryCount, setTries] = useState(0);
@@ -25,6 +53,7 @@ export default function Scanner({ onCode = null } = {}) {
     if (!code || doneRef.current) return;
     doneRef.current = true;          // callback ยิงทุกเฟรมที่อ่านออก ต้องกันไม่ให้พาไปซ้ำ
     clearTimeout(hintRef.current);
+    clearTimeout(barRef.current);
     setState('อ่านได้ ' + code.slice(0, 30) + ' — กำลังเปิดออเดอร์…');
     stopScanner(scannerRef.current);
     if (onCode) { setOpen(false); onCode(code); return; }
@@ -93,6 +122,7 @@ export default function Scanner({ onCode = null } = {}) {
           source,
           {
             fps: 10,
+            disableFlip: true,   // ไม่ต้องอ่านภาพกลับกระจกซ้ำ เอาแรงเครื่องไปอ่านบาร์โค้ดแท่ง
             // ไม่กำหนดกรอบ = อ่านทั้งภาพ จับได้ทั้ง QR และบาร์โค้ดโดยไม่ต้องเล็งให้ตรงกรอบ
             // ห้ามใส่ aspectRatio คู่กับ videoConstraints — ไลบรารีจะโยน error ทิ้งทั้งรอบ
             videoConstraints: vc,
@@ -108,6 +138,18 @@ export default function Scanner({ onCode = null } = {}) {
         );
         // กดปิดระหว่างกล้องกำลังเปิด — ตอนนั้นสั่งหยุดยังไม่ได้ ต้องหยุดตรงนี้ ไม่งั้นกล้องค้าง
         if (dead) { stopScanner(scanner); return; }
+
+        // ตัวอ่านของไลบรารีเก็บ QR ส่วนบาร์โค้ดแท่ง (เลขพัสดุ) อ่านเองจากภาพเต็ม เอียงก็ได้
+        const read = makeBarReader();
+        const tick = () => {
+          if (dead || doneRef.current) return;
+          const v = document.querySelector('#scanner-box video');
+          let code = null;
+          try { if (v?.videoWidth) code = read(v, v.videoWidth, v.videoHeight, { from: 0.15, to: 0.85 }); } catch { /* เฟรมยังไม่พร้อม */ }
+          if (code) found(code);
+          else barRef.current = setTimeout(tick, 40);
+        };
+        tick();
 
         // ซูมเข้าอีกนิดถ้าเครื่องรองรับ — บาร์โค้ดใหญ่ขึ้นในเฟรม อ่านติดง่ายขึ้นมาก
         try { await scanner.applyVideoConstraints({ advanced: [{ zoom: 2 }] }); } catch { /* ไม่รองรับก็ข้าม */ }
@@ -137,6 +179,7 @@ export default function Scanner({ onCode = null } = {}) {
     return () => {
       dead = true;
       clearTimeout(hintRef.current);
+      clearTimeout(barRef.current);
       document.body.style.overflow = prevOverflow;
       stopScanner(scannerRef.current);
       scannerRef.current = null;
@@ -162,6 +205,12 @@ export default function Scanner({ onCode = null } = {}) {
     clearTimeout(hintRef.current);
     setState('กำลังอ่านจากรูป…');
     try {
+      try {
+        const img = await createImageBitmap(file);
+        const code = makeBarReader()(img, img.width, img.height, { max: 2400, ms: 3000 });
+        img.close();
+        if (code) { found(code); return; }
+      } catch { /* เปิดรูปแบบนี้ไม่ได้ ให้ตัวอ่านเดิมลองต่อ */ }
       const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import('html5-qrcode');
       const s = new Html5Qrcode('scanner-file', {
         verbose: false,
