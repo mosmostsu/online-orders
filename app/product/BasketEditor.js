@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import BasketImages from './BasketImages';
 import BasketInfo from './BasketInfo';
 import BasketMore from './BasketMore';
+import { adjustPrice } from '@/lib/priceAdjust';
 
 // หน้าแก้ไขสินค้า Shopee / Lazada / TikTok (หน้าตาตาม BigSeller) — /product/<platform>/[shop]/[id]/edit · บันทึกที่ /api/basket/<platform>
 //   แถบบน: ← กลับ · สถานะ · ปุ่ม "อัปเดต"
@@ -17,6 +18,8 @@ import BasketMore from './BasketMore';
 //   SKU, สต็อกและราคา: SKU เดิมแก้รหัส SKU / ราคาได้ (คลังให้ระบบซิงก์ดูแล)
 //     ร้านอื่นลงตัวเลือกเดียวกันด้วยรหัสอื่น (เช่น b511NBJ ↔ b511NBJL) → ปุ่ม "ใช้ <รหัส>" ใต้ช่อง SKU
 //     แถวเหลือง = SKU ใหม่ แก้รหัส/คลัง/ราคาได้ · แก้เป็นชุดได้ · ปุ่ม "อัปเดต" บันทึกทั้งของที่แก้และของใหม่
+//   ปรับราคาป้ายทั้งตะกร้า: +/- บาท หรือ +/- % จากราคาของแต่ละ SKU เอง (lib/priceAdjust.js) · ใช้สีที่เลือกในแก้เป็นชุด
+//     กดซ้ำได้ (บวกต่อจากราคาที่แก้ค้าง) · ยังไม่เขียนลงร้านจนกด "อัปเดตข้อมูลการขาย" · "คืนราคาเดิม" ล้างราคาที่แก้ค้าง
 //   children = ส่วนราคาพิเศษ (โปรส่วนลด — app/product/ItemPromo.js) วางต่อจากตาราง
 //   "ร้านอื่นมี แต่ตะกร้านี้ยังไม่มี" (plan.siblings — lib/basket.js siblingSuggest): กดแล้วเพิ่มตัวเลือกใหม่ลงแบบร่าง
 //     SKU ใช้รหัสที่ร้านอื่นลงไว้ · ราคา: ST ก่อน แล้วค่อยราคาร้านอื่น · ยังไม่เขียนลงร้านจนกด "อัปเดต"
@@ -44,6 +47,7 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
   const [st, setSt] = useState(() => new Map(plan.st.map((r) => [up(r.sku), r])));   // SKU ตัวใหญ่ → { qty, price }
   const [ovr, setOvr] = useState({});           // แก้เองในตาราง key → { sku, price, stock }
   const [bulk, setBulk] = useState({ price: '', stock: '', group: '' });
+  const [adj, setAdj] = useState({ amt: '', unit: 'baht', round: 'baht' });   // ปรับราคาป้ายทั้งตะกร้า
   const [edit, setEdit] = useState({});         // SKU เดิมที่แก้ model_id → { sku?, price? }
   const skuEditable = plan.skuEditable !== false;
   // โหมดจัดการตัวเลือกเดิม (เรียง/เปลี่ยนชื่อ/ลบ) — null = ปิด · ระหว่างนี้เพิ่มตัวเลือกใหม่/แก้ราคาไม่ได้ (บันทึกแยก)
@@ -109,6 +113,39 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
         return n;
       });
     }
+  };
+  // ปรับราคาป้าย +/- จากราคาของแต่ละ SKU (ราคาที่แก้ค้างก่อน แล้วค่อยราคาเดิม) — SKU เดิม + แถวใหม่ในกลุ่มที่เลือก
+  const adjustAll = (sign) => {
+    const o = { amt: adj.amt, unit: adj.unit, round: adj.round, sign };
+    let n = 0, skip = 0;
+    const nextEdit = { ...edit };
+    for (const m of plan.models) {
+      if (!inGroup(tiers.map((_, ti) => tiers[ti].options[m.tier_index[ti]]?.text))) continue;
+      const p = adjustPrice(nextEdit[m.model_id]?.price ?? m.price, o);
+      if (p === null) { skip++; continue; }
+      nextEdit[m.model_id] = { ...(nextEdit[m.model_id] || {}), price: String(p) };
+      n++;
+    }
+    const nextOvr = { ...ovr };
+    for (const r of rows) {
+      if (!inGroup(r.opts.map((x) => x.text))) continue;
+      const p = adjustPrice(r.price, o);
+      if (p === null) { skip++; continue; }
+      nextOvr[r.key] = { ...(nextOvr[r.key] || {}), price: String(p) };
+      n++;
+    }
+    setEdit(nextEdit); setOvr(nextOvr);
+    const what = `${sign > 0 ? '+' : '−'}${adj.amt}${adj.unit === 'pct' ? '%' : ' บาท'}`;
+    setMsg({ ok: n > 0, text: `ปรับราคาป้าย ${what} แล้ว ${n} SKU${skip ? ` · ข้าม ${skip} ตัว (ราคาจะติดลบ/ไม่มีราคา)` : ''} — ยังไม่ได้อัปเดต ดูช่องเหลืองแล้วกด "อัปเดตข้อมูลการขาย"` });
+  };
+  // ล้างราคาที่แก้ค้างของ SKU เดิม (รหัส SKU ที่แก้ค้างไว้ยังอยู่)
+  const resetPrices = () => {
+    setEdit((x) => {
+      const n = {};
+      for (const [id, e] of Object.entries(x)) { const { price, ...rest } = e; if (Object.keys(rest).length) n[id] = rest; }
+      return n;
+    });
+    setMsg(null);
   };
   const addOpt = (ti, text, code) => {
     const t = String(text || '').trim();
@@ -220,13 +257,17 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
     const done = [];
     try {
       if (edits.length) {
-        const res = await fetch(`/api/basket/${platform}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
-          action: 'edit', shop, itemId,
-          edits: edits.map((x) => ({ model_id: x.model_id, ...(x.sku !== undefined ? { sku: x.sku } : {}), ...(x.price !== undefined ? { price: Number(x.price) } : {}) })),
-        }) });
-        const j = await res.json().catch(() => ({ ok: false, error: `เซิร์ฟเวอร์ตอบ ${res.status}` }));
-        if (!j.ok) throw new Error(j.error);
-        done.push(`แก้ SKU เดิม ${j.changed} ตัว${j.warnings?.length ? ' · ' + j.warnings.join(' · ') : ''}`);
+        let changed = 0; const warns = [];
+        for (let i = 0; i < edits.length; i += 200) {   // เซิร์ฟเวอร์รับครั้งละไม่เกิน 200 SKU (ปรับราคาทั้งตะกร้าใหญ่)
+          const res = await fetch(`/api/basket/${platform}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+            action: 'edit', shop, itemId,
+            edits: edits.slice(i, i + 200).map((x) => ({ model_id: x.model_id, ...(x.sku !== undefined ? { sku: x.sku } : {}), ...(x.price !== undefined ? { price: Number(x.price) } : {}) })),
+          }) });
+          const j = await res.json().catch(() => ({ ok: false, error: `เซิร์ฟเวอร์ตอบ ${res.status}` }));
+          if (!j.ok) throw new Error(changed ? `แก้ไปแล้ว ${changed} ตัว แล้วติด: ${j.error}` : j.error);
+          changed += j.changed || 0; warns.push(...(j.warnings || []));
+        }
+        done.push(`แก้ SKU เดิม ${changed} ตัว${warns.length ? ' · ' + warns.join(' · ') : ''}`);
         setEdit({});
       }
       if (!rows.length) {
@@ -611,6 +652,22 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
                       {rows.length > 0 && <span className="sku">สต็อกใช้กับแถวใหม่เท่านั้น</span>}
                     </div>
                   )}
+                  {!shape && (
+                    <div className="bedit-bar ebulk" title="ปรับจากราคาป้ายของแต่ละ SKU เอง · ใช้สีที่เลือกด้านบน · กดซ้ำได้">
+                      <span className="sku">ปรับราคาป้าย{colorTier >= 0 && bulk.group ? ` (${bulk.group})` : ' ทุก SKU'}:</span>
+                      <input className="bin" style={{ width: 70 }} placeholder={adj.unit === 'pct' ? '%' : '฿'} value={adj.amt} inputMode="decimal"
+                        onChange={(e) => setAdj((a) => ({ ...a, amt: e.target.value.replace(/[^\d.]/g, '') }))} />
+                      <select className="bin" style={{ width: 'auto' }} value={adj.unit} onChange={(e) => setAdj((a) => ({ ...a, unit: e.target.value }))}>
+                        <option value="baht">บาท</option><option value="pct">%</option>
+                      </select>
+                      <select className="bin" style={{ width: 'auto' }} value={adj.round} onChange={(e) => setAdj((a) => ({ ...a, round: e.target.value }))} title="ปัดราคาหลังปรับ">
+                        <option value="baht">ปัดเต็มบาท</option><option value="ten">ปัดหลักสิบ</option>
+                      </select>
+                      <button type="button" className="btn" onClick={() => adjustAll(1)} disabled={busy || !(Number(adj.amt) > 0)}>+ เพิ่ม</button>
+                      <button type="button" className="btn" onClick={() => adjustAll(-1)} disabled={busy || !(Number(adj.amt) > 0)}>− ลด</button>
+                      {edits.some((x) => x.price !== undefined) && <button type="button" className="btn" onClick={resetPrices} disabled={busy}>คืนราคาเดิม</button>}
+                    </div>
+                  )}
                   <div className="skutable-wrap">
                     <table className="dopts etable">
                       {/* ความกว้างคอลัมน์คงที่แบบ Shopee — ทุกแถวเท่ากัน ตารางเต็มกว้าง SKU ได้ที่เหลือ */}
@@ -651,6 +708,7 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
                               <td className="num">
                                 <input className={'bin ' + (priceCh ? (Number(price) > 0 ? 'chg' : 'bad') : '')} value={price} inputMode="numeric" disabled={Boolean(shape)}
                                   title={priceCh ? `เดิม: ${baht(m.price)}` : ''} onChange={(ev) => setE(m.model_id, 'price', ev.target.value.replace(/[^\d.]/g, ''))} />
+                                {priceCh && <div className="sku" style={{ fontSize: 11 }}>เดิม {baht(m.price)}</div>}
                               </td>
                               <td className="num">{promoOf[m.model_id] ? <span className="promo">{baht(promoOf[m.model_id])}</span> : <span className="sku">—</span>}</td>
                               <td className={'num ' + (Number(m.stock) === 0 ? 'danger' : '')}>
@@ -691,6 +749,7 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
                       </tbody>
                     </table>
                   </div>
+                  {edits.some((x) => x.price !== undefined && promoOf[x.model_id] && Number(x.price) <= Number(promoOf[x.model_id])) && <div className="danger" style={{ marginTop: 8 }}>ราคาป้ายใหม่ต่ำกว่าหรือเท่าราคาโปร {edits.filter((x) => x.price !== undefined && promoOf[x.model_id] && Number(x.price) <= Number(promoOf[x.model_id])).length} SKU — แพลตฟอร์มอาจไม่ยอม</div>}
                   {edits.some((x) => x.price !== undefined && promoOf[x.model_id]) && <div className="danger" style={{ marginTop: 8 }}>มี SKU ที่อยู่ในโปร — ถ้าราคาปกติต่ำกว่าราคาโปร แพลตฟอร์มอาจไม่ยอม</div>}
                   <details className="ehint">
                     <summary>วิธีใช้ตาราง</summary>
