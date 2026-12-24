@@ -7,13 +7,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { normSku } from '@/lib/rounds';
-import { makeIndex, progress, verdict } from '@/lib/scan';
+import { fillBooked, makeIndex, needOf, progress, toBook, verdict } from '@/lib/scan';
+import { assignDay, checkShop } from '@/lib/r02';
+import { PLATFORM_LABEL } from '@/lib/shopGroups';
+import R02Upload from '../round/R02Upload';
 import { toSeniorsoft } from '@/lib/returns';
 import { beep, listenUnlock } from '../returns/beep';
 import { saveAs, stamp } from '../returns/saveFile';
 
 const KEY = 'order-sync:scan-items';
+const SEEN_KEY = 'order-sync:scan-r02';   // ใบไหนเติมจาก R02 รุ่นไหนไปแล้ว
 const FREE = 'free';
+const NONE = new Map();
 const KEEP_DAYS = 7;
 const CACHE = 'order-sync-scan', CACHE_URL = '/api/scan/catalog';
 const when = (t) => (t ? new Date(t).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
@@ -43,12 +48,22 @@ async function loadCatalog() {
   }
 }
 
-export default function ScanItems({ sheets, day, today, want }) {
+const hhmm = (t) => new Date(t).toLocaleTimeString('th-TH', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' });
+
+export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop }) {
+  const sheets = useMemo(() => rounds.flatMap((r) => r.shops.map((x) => ({
+    id: `${day}|${r.n}|${x.key}`, n: r.n, key: x.key, platform: x.platform, from: x.from,
+    name: `${PLATFORM_LABEL[x.platform] || x.platform} ${x.shop}`, need: needOf(x.orders),
+  }))), [rounds, day]);
+  const [sns, setSns] = useState(null);       // ผล R02.102 ของวัน (ตัวเดียวกับหน้า /round)
   const [cat, setCat] = useState(null);
   const [catErr, setCatErr] = useState('');
   const [store, setStore] = useState({});
   const [ready, setReady] = useState(false);
-  const [ctx, setCtx] = useState(want || sheets[sheets.length - 1]?.id || FREE);
+  const [ctx, setCtx] = useState(() => {
+    const inRound = sheets.filter((s) => String(s.n) === String(wantRound));
+    return (inRound.find((s) => s.key === wantShop) || inRound[0] || sheets.filter((s) => s.n === rounds[rounds.length - 1]?.n)[0])?.id || FREE;
+  });
   const [code, setCode] = useState('');
   const [found, setFound] = useState([]);
   const [sel, setSel] = useState(-1);
@@ -69,6 +84,41 @@ export default function ScanItems({ sheets, day, today, want }) {
   const cur = sheet ? ctx : FREE;
   const rows = store[cur] || [];
   const need = useMemo(() => (sheet ? new Map(sheet.need.map((n) => [n.k, n])) : null), [sheet]);
+
+  // ที่ลง Seniorsoft แล้วต่อ SKU ของทุกใบ — ตรรกะเดียวกับหน้า /round · Map(id ใบ → Map(normSku → ชิ้น))
+  const snsAll = useMemo(() => {
+    const out = new Map();
+    if (!sns) return out;
+    const assigned = assignDay(rounds, sns);
+    for (const s of sheets) {
+      const rr = rounds.find((r) => r.n === s.n);
+      const c = checkShop({ rounds, rr, shop: rr.shops.find((x) => x.key === s.key), rows: s.need.filter((n) => n.sku), sns, assigned });
+      out.set(s.id, new Map([...c.rows.map((r) => [normSku(r.sku), r.sns]), ...c.extra.map((e) => [normSku(e.sku), e.qty])]));
+    }
+    return out;
+  }, [sns, rounds, sheets]);
+  const snsQty = snsAll.get(cur) || NONE;
+
+  // R02.102 มาใหม่ → เติมที่ลงแล้วให้ทุกใบเอง (ครั้งเดียวต่อไฟล์/การแก้ จะได้ล้างแล้วยิงตรวจใหม่ได้ ไม่โดนเติมกลับ)
+  useEffect(() => {
+    if (!ready || !cat || !sns || !snsAll.size) return;
+    let seen = {};
+    try { seen = JSON.parse(localStorage.getItem(SEEN_KEY) || '{}'); } catch { /* ไม่เป็นไร */ }
+    const next = { ...storeRef.current };
+    for (const s of sheets) {
+      // จำนวนที่ต้องจัดอาจเพิ่มหลังอัปไฟล์ (กดส่งเพิ่ม) จึงนับเป็นคนละรุ่น
+      const v = `${sns.updated_at || sns.at}|${s.need.reduce((t, n) => t + n.qty, 0)}`;
+      if (seen[s.id] === v) continue;
+      next[s.id] = fillBooked(next[s.id] || [], s.need, snsAll.get(s.id) || NONE, ix.bySku);
+      seen[s.id] = v;
+    }
+    storeRef.current = next;
+    setStore(next);
+    try {
+      localStorage.setItem(KEY, JSON.stringify(next));
+      localStorage.setItem(SEEN_KEY, JSON.stringify(Object.fromEntries(Object.entries(seen).slice(-60))));
+    } catch { /* ไม่เป็นไร */ }
+  }, [ready, cat, snsAll]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     try {
@@ -202,54 +252,81 @@ export default function ScanItems({ sheets, day, today, want }) {
 
   const good = rows.filter((r) => !r.bad);
   const nBad = rows.length - good.length;
+  const pieces = (rs) => rs.reduce((s, r) => s + r.q, 0);
+  const booked = [...snsQty.values()].reduce((a, b) => a + b, 0);
+  const fresh = toBook(rows, snsQty);         // ยังไม่ลง Seniorsoft — ไฟล์/คัดลอกออกเฉพาะพวกนี้ กันตัดซ้ำ
+  const cut = pieces(good) - pieces(fresh);
+  const canFill = sheet && booked > 0 ? pieces(fillBooked(rows, sheet.need, snsQty)) - pieces(rows) : 0;
+  const tail = `${cut ? ` · หักที่ลง Seniorsoft แล้ว ${cut} ชิ้น` : ''}${nBad ? ` · ไม่รวมที่ไม่พบ ${nBad} รายการ ต้องจดแยก` : ''}`;
   const p = sheet ? progress(sheet.need, rows) : null;
   const summary = p
     ? `ยิงแล้ว ${p.ok}/${p.total} ชิ้น · ${p.left ? `เหลือ ${p.left}` : 'ครบ'}${p.extra ? ` · เกิน/ผิด ${p.extra}` : ''}`
     : rows.length ? `${good.length} รหัส · ${good.reduce((s, r) => s + r.q, 0)} ชิ้น${nBad ? ` · ไม่พบ ${nBad}` : ''}` : 'รายการ';
 
+  function refresh() {
+    if (!navigator.onLine) { setMsg('ไม่มีเน็ต ดึงข้อมูลใหม่ไม่ได้ แต่ยิงต่อได้'); return; }
+    startLoad(() => router.refresh());
+    loadCatalog().then((c) => { setCat((old) => (old?.v === c.v ? old : c)); setCatErr(''); }, (e) => { if (!cat) setCatErr(e.message); });
+    refocus();
+  }
+
   async function copy() {
-    const t = [...good].reverse().map((r) => `${r.code}\t${r.q}`).join('\r\n');
+    const t = [...fresh].reverse().map((r) => `${r.code}\t${r.q}`).join('\r\n');
     try {
       await navigator.clipboard.writeText(t);
-      setMsg(`คัดลอก ${good.length} รหัสแล้ว${nBad ? ` · ไม่รวมที่ไม่พบ ${nBad} รายการ ต้องจดแยก` : ''}`);
+      setMsg(`คัดลอก ${fresh.length} รหัสแล้ว${tail}`);
     } catch { setOut(t); setMsg('คัดลอกอัตโนมัติไม่ได้ กด Ctrl+C จากกล่องด้านล่าง'); }
     refocus();
   }
 
   // ไฟล์นำเข้า Seniorsoft รูปแบบเดียวกับของคืน: รหัส<TAB>จำนวน<TAB>(ว่าง) — ช่องที่ 3 เว้นไว้ ไม่เดาราคาขาย
   async function saveTxt() {
-    const text = toSeniorsoft([...good].reverse().map((r) => ({ sku: r.code, qty: r.q })));
+    const text = toSeniorsoft([...fresh].reverse().map((r) => ({ sku: r.code, qty: r.q })));
     const name = `ยิงสินค้า-${sheet ? `รอบ${sheet.n}-${sheet.name.replace(/\s+/g, '-')}-` : ''}${stamp()}.txt`;
     try {
       const res = await saveAs(name, new Blob([text], { type: 'text/plain' }), { description: 'ไฟล์นำเข้า Seniorsoft', accept: { 'text/plain': ['.txt'] } });
-      if (!res.cancelled) setMsg(`บันทึก ${name} แล้ว ${good.length} รหัส${nBad ? ` · ไม่รวมที่ไม่พบ ${nBad} รายการ ต้องจดแยก` : ''}`);
+      if (!res.cancelled) setMsg(`บันทึก ${name} แล้ว ${fresh.length} รหัส${tail}`);
     } catch (e) { setMsg('บันทึกไฟล์ไม่สำเร็จ: ' + e.message); }
     refocus();
   }
 
   return (
     <div className="scn">
-      <div className="tabs">
+      <div className="tabs rnums">
         <button className="tab" data-on={cur === FREE ? '1' : '0'} onClick={() => go(FREE)}>ยิงอิสระ</button>
-        {sheets.map((s) => {
-          const x = progress(s.need, (ready && store[s.id]) || []);
+        {rounds.map((r) => {
+          const mine = sheets.filter((s) => s.n === r.n);
           return (
-            <button key={s.id} className="tab rtab" data-plat={s.platform} data-on={cur === s.id ? '1' : '0'} onClick={() => go(s.id)}>
-              <span className="rdot" />รอบ {s.n} · {s.name} <b>{x.ok}/{x.total}</b>{!x.left && !x.extra && <span className="rgood">✓</span>}
+            <button key={r.n} className="tab" data-on={sheet?.n === r.n ? '1' : '0'} onClick={() => go((mine.find((s) => s.key === sheet?.key) || mine[0]).id)}>
+              รอบ {r.n} <small>{hhmm(r.from)}–{hhmm(r.to)}</small> <b>{mine.reduce((s, x) => s + progress(x.need, []).total, 0)}</b> ชิ้น
             </button>
           );
         })}
-        <button
-          className="btn" disabled={loading}
-          onClick={() => { if (!navigator.onLine) { setMsg('ไม่มีเน็ต ดึงรอบใหม่ไม่ได้ แต่ยิงต่อได้'); return; } startLoad(() => router.refresh()); refocus(); }}
-        >{loading ? 'กำลังดึง…' : 'ดึงรอบใหม่'}</button>
+        <button className="btn" disabled={loading} title="ดึงรอบ/R02 ล่าสุด และเช็คไฟล์ ST/BC ใหม่" onClick={refresh}>{loading ? 'กำลังดึง…' : 'ดึงข้อมูลใหม่'}</button>
+      </div>
+      {sheet && (
+        <div className="tabs rtabs">
+          {sheets.filter((s) => s.n === sheet.n).map((s) => {
+            const x = progress(s.need, (ready && store[s.id]) || []);
+            return (
+              <button key={s.id} className="tab rtab" data-plat={s.platform} data-on={cur === s.id ? '1' : '0'} onClick={() => go(s.id)}>
+                <span className="rdot" />{s.name} <small>{hhmm(s.from)}</small> <b>{x.ok}/{x.total}</b>
+                {x.extra > 0 ? <span className="rbad">เกิน {x.extra}</span> : !x.left && <span className="rgood">✓</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {/* ซ่อนแทนถอดออก — ถอดแล้วใส่ใหม่จะโหลดค่าเก่าจากเซิร์ฟเวอร์มาทับไฟล์ที่เพิ่งอัป */}
+      <div className="rday" hidden={!sheet} style={sheet ? undefined : { display: 'none' }}>
+        <R02Upload day={day} round={sheet?.n ?? 1} value={sns} onChange={setSns} initial={r02} />
       </div>
       <div className="sub">
         {day !== today && <b>รอบของวันที่ {day.split('-').reverse().join('/')} · </b>}
         {catErr ? <span className="scn-err">{catErr} — รีเฟรชหน้าอีกครั้ง</span>
           : !cat ? 'กำลังโหลดรายการสินค้า…'
             : <>{cat.items.length.toLocaleString('th-TH')} รหัส · ST {when(cat.stAt)} · {cat.bcAt ? `บาร์โค้ด ${when(cat.bcAt)}` : <b className="scn-err">ไม่มีไฟล์บาร์โค้ดในส่วนกลาง ยิงได้เฉพาะรหัสสินค้า</b>}{cat.stale && ' · ใช้ข้อมูลที่จำไว้ในเครื่อง'}</>}
-        {' '}· หน้านี้ไม่ตัดสต็อกใน Seniorsoft · ผลยิงอยู่ในเครื่องนี้เท่านั้น
+        {' '}· หน้านี้ไม่ตัดสต็อกใน Seniorsoft · ผลยิงอยู่ในเครื่องนี้เท่านั้น{sns && ' · ไฟล์/คัดลอกหักที่ลง Seniorsoft แล้วตาม R02.102 ให้'}
       </div>
 
       <div className="scn-in">
@@ -284,9 +361,15 @@ export default function ScanItems({ sheets, day, today, want }) {
           if (!sure) { setSure(true); return; }
           change(() => []); setLast({ title: 'ล้างแล้ว', sub: 'กดย้อนกลับได้ถ้าล้างผิด', n: '' }); refocus();
         }}>{sure ? 'กดอีกครั้งเพื่อล้าง' : 'ล้างรายการ'}</button>
-        <button className="btn dark" disabled={!good.length} onClick={copy}>คัดลอก รหัส + จำนวน</button>
-        <button className="btn dark" disabled={!good.length} onClick={saveTxt}>ไฟล์ Seniorsoft (.txt)</button>
+        <button className="btn dark" disabled={!fresh.length} onClick={copy}>คัดลอก รหัส + จำนวน</button>
+        <button className="btn dark" disabled={!fresh.length} onClick={saveTxt}>ไฟล์ Seniorsoft (.txt)</button>
       </div>
+      {canFill > 0 && (
+        <div className="note scn-fill">
+          <span>ลง Seniorsoft แล้วตาม R02.102 แต่ยังไม่ได้นับในหน้านี้ {canFill} ชิ้น</span>
+          <button className="btn" onClick={() => { change((rs) => fillBooked(rs, sheet.need, snsQty, ix?.bySku)); setNow(''); setLast(null); refocus(); }}>เติมให้</button>
+        </div>
+      )}
       {msg && <div className="note" role="status">{msg}</div>}
       {out && <textarea className="scn-out" readOnly value={out} rows={8} onFocus={(e) => e.target.select()} autoFocus />}
 
@@ -304,7 +387,7 @@ export default function ScanItems({ sheets, day, today, want }) {
                     {sheet ? (
                       <>
                         <b className={d > 0 ? 'scn-short' : d < 0 ? 'scn-err' : 'scn-ok'}>{!r.need ? 'ผิดตัว' : d > 0 ? `ขาด ${d}` : d < 0 ? `เกิน ${-d}` : 'ครบ'}</b>
-                        <div className="scn-nm">ต้องจัด {r.need}{r.cancelled > 0 && <span className="scn-err"> · ยกเลิก {r.cancelled}</span>}</div>
+                        <div className="scn-nm">ต้องจัด {r.need}{sns && ` · ลง Seniorsoft ${snsQty.get(normSku(r.code)) || 0}`}{r.cancelled > 0 && <span className="scn-err"> · ยกเลิก {r.cancelled}</span>}</div>
                       </>
                     ) : r.price ? r.price.toLocaleString('th-TH') : '–'}
                   </td>

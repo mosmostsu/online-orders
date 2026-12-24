@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { PLATFORM_LABEL } from '@/lib/shopGroups';
 import { shortCarrier } from '@/lib/shipping';
 import { sumSkus, pivotSizes, normSku, remarksOf, boxes, countBoxes } from '@/lib/rounds';
-import { assignSns, compareSns, applyDocFix, applySubs, applyMoves, lineFixKey, ANY_TIME, CASH } from '@/lib/r02';
+import { assignDay, checkShop, applyDocFix, lineFixKey, ANY_TIME, CASH } from '@/lib/r02';
 import R02Upload, { saveR02, stamp } from './R02Upload';
 import CopySkus from './CopySkus';
 import ViewToggle from './ViewToggle';
@@ -104,9 +104,7 @@ export default function RoundView({ rounds, st, day, dayText, dayNav, initialRou
   // Seniorsoft ไม่แยกร้าน Shopee: SKU เดียวกันหักส่วนของร้านอื่นในรอบเดียวกันออกก่อน (ดู lib/r02.js)
   const [sns, setSns] = useState(null);
   // subs มี 2 แบบ: ส่งของแทน { n, platform, from, to, qty } · ย้ายชิ้นข้ามรอบ { kind: 'move', ... } (ดู lib/r02.js)
-  const assigned = useMemo(() => (sns
-    ? applyMoves(assignSns(rounds, applyDocFix(sns.lines, sns.fix)), (sns.subs || []).filter((x) => x.kind === 'move'))
-    : null), [sns, rounds]);
+  const assigned = useMemo(() => (sns ? assignDay(rounds, sns) : null), [sns, rounds]);
   // ThisShop (ANY_TIME) ไม่ดูเวลายิง: เทียบกับใบยิงทั้งวัน แล้วหักออเดอร์ ThisShop ของรอบอื่นด้วย
   // รอบที่ติ๊ก "นับรวม" (ยิงปนกันหลายช่องทาง เฉพาะวันนั้น): ทุกช่องทางในรอบ (ยกเว้น ANY_TIME) ใช้ใบยิงกองเดียวกัน
   // ติ๊กยิงปนกันแยกตามแท็บ — แท็บรวมทั้งวันเก็บที่ merge[0]
@@ -114,28 +112,7 @@ export default function RoundView({ rounds, st, day, dayText, dayNav, initialRou
   // ใบยิงของรอบ n ช่องทาง p (รวมทั้งวัน = ทุกรอบต่อกัน · ย้ายชิ้นข้ามรอบหักกันเองอยู่แล้ว)
   const linesOf = (n, p) => (n === ALL ? rounds.flatMap((r) => assigned.get(`${r.n}|${p}`) || []) : assigned.get(`${n}|${p}`) || []);
   const merged = mergeOf(round);
-  const checkOf = (shop, rows, rr = round) => {
-    const anyTime = ANY_TIME.has(shop.platform);
-    const mergedR = mergeOf(rr);
-    const pool = mergedR && !anyTime
-      ? new Set(rr.shops.map((x) => x.platform).filter((p) => !ANY_TIME.has(p)))
-      : new Set([shop.platform]);
-    // ร้านที่ใช้ใบยิงกองเดียวกัน เรียงตามลำดับปริ้น (รอบ → ร้านในรอบเรียงตามเวลาเริ่มปริ้นอยู่แล้ว)
-    // ชิ้นที่ยิงแจกให้ร้านที่ปริ้นก่อนก่อน — ยิงไม่ครบ ขาดขึ้นร้านเดียว ไม่ขึ้นซ้ำทุกร้าน (ดู compareSns)
-    const seq = (rr.n === ALL ? [rr] : rounds.filter((r) => anyTime || r.n === rr.n))
-      .flatMap((r) => r.shops.filter((x) => pool.has(x.platform)).map((x) => ({ r, x })));
-    const me = seq.findIndex(({ r, x }) => r.n === rr.n && x.key === shop.key);
-    const others = seq.flatMap(({ x }, i) => (i === me ? [] : x.orders.flatMap((o) => (o.os_order_items || [])
-      .map((it) => ({ sku: it.sku, qty: Number(it.qty) || 0, after: i > me })))));
-    const lines = applySubs(
-      [...pool].flatMap((p) => (anyTime ? assigned.get(`*|${p}`) || [] : linesOf(rr.n, p))),
-      (sns?.subs || []).filter((x) => !x.kind && (rr.n === ALL || x.n === rr.n) && pool.has(x.platform)),
-    );
-    const c = compareSns(rows, others, lines);
-    if (pool.size < 2 && !(mergedR && !anyTime)) return c;
-    // ยิงปนกัน: ของที่ไม่มีในใบจัดของร้านไหนเลยแยกไปแท็บ "ของเกิน" ไม่นับซ้ำในทุกร้าน
-    return { ...c, extra: [], bad: c.bad - c.extra.length, snsTotal: c.snsTotal - c.extra.reduce((n, e) => n + e.qty, 0) };
-  };
+  const checkOf = (shop, rows, rr = round) => checkShop({ rounds, rr, shop, rows, sns, assigned });
   // ของเกินของทั้งรอบ (ติ๊กยิงปนกัน) — ใบยิงที่ SKU ไม่มีในใบจัดของร้านไหนในรอบนี้ แยกตาม SKU + บอกเลขใบ
   const poolExtra = useMemo(() => {
     if (!assigned || !merged) return [];

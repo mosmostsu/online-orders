@@ -5,8 +5,7 @@ import Link from 'next/link';
 import { cookies } from 'next/headers';
 import { db } from '@/lib/supabase';
 import { thaiDay, shiftDay, splitRounds } from '@/lib/rounds';
-import { loadDay, loadSt } from '@/lib/roundDay';
-import { r02FromRow } from '@/lib/r02';
+import { loadDay, loadSt, loadR02 } from '@/lib/roundDay';
 import Nav from '../Nav';
 import AutoRefresh from '../orders/AutoRefresh';
 import RoundView from './RoundView';
@@ -30,12 +29,6 @@ async function loadPack(ids) {
     for (const r of data || []) out.set(r.id, r);
   }
   return out;
-}
-
-// ผลเช็ค R02.102 ที่บันทึกไว้ของวันนั้น (ทุกเครื่องเห็นเหมือนกัน) — ยังไม่ได้รัน supabase/065 = ไม่มี (หน้ายังใช้ได้)
-async function loadR02(day) {
-  const { data, error } = await db().from('os_round_r02').select('*').eq('day', day).maybeSingle();
-  return error ? null : r02FromRow(data);
 }
 
 // เวลาไฟล์ ST ที่ใช้อยู่ (os_st_meta) — โชว์คู่กับจำนวนใน ST ของแถวที่ขาด จะได้รู้ว่าตัวเลขเก่าแค่ไหน
