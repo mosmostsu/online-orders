@@ -14,9 +14,9 @@ import BasketMore from './BasketMore';
 //   รูปสินค้า: app/product/BasketImages.js (บันทึกแยก — ปุ่ม "บันทึกรูป")
 //   การขายและจัดส่ง + ยี่ห้อและคุณสมบัติ: app/product/BasketMore.js (โหลดแยก บันทึกแยก)
 //   จัดการตัวเลือกเดิม: เรียง / เปลี่ยนชื่อ / ลบตัวเลือก / ลบ SKU — บันทึกแยก (action 'structure') ลบต้องพิมพ์ยืนยัน
-//   SKU, สต็อกและราคา: SKU เดิมแก้รหัส SKU / ราคาได้ (คลังให้ระบบซิงก์ดูแล)
-//     ยกเว้นรหัสที่ยังไม่มีใน ST (เช่น ของใหม่มีบิลแล้วแต่ยังไม่ลง Seniorsoft) — ซิงก์กับตัดคลังอัตโนมัติไม่แตะรหัสพวกนี้ ใส่คลังเองได้
-//     พอรหัสเข้า ST แล้วช่องหายไป ซิงก์รอบถัดไปตั้งเลขจริงทับ
+//   SKU, สต็อกและราคา: SKU เดิมแก้รหัส SKU / ราคา / คลังได้
+//     คลังของรหัสที่ยังไม่มีใน ST ซิงก์กับตัดคลังอัตโนมัติไม่แตะ · รหัสที่มีใน ST ซิงก์รอบถัดไปตั้งเลขจาก ST ทับ
+//     ใส่คลังของตามบิลที่ยังไม่ลง Seniorsoft ให้รหัสที่มีใน ST ต้องเพิ่มใน lib/incoming.js ด้วย ไม่งั้นตัดคลังอัตโนมัติตั้ง 0
 //     ร้านอื่นลงตัวเลือกเดียวกันด้วยรหัสอื่น (เช่น b511NBJ ↔ b511NBJL) → ปุ่ม "ใช้ <รหัส>" ใต้ช่อง SKU
 //     แถวเหลือง = SKU ใหม่ แก้รหัส/คลัง/ราคาได้ · แก้เป็นชุดได้ · ปุ่ม "อัปเดต" บันทึกทั้งของที่แก้และของใหม่
 //   children = ส่วนราคาพิเศษ (โปรส่วนลด — app/product/ItemPromo.js) วางต่อจากตาราง
@@ -192,8 +192,8 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
   const noImg = plan.needImage ? add[0].filter((o) => !o.image_id).length : 0;
   const badRows = rows.filter((r) => !(Number(r.price) > 0) || r.stock === '' || !Number.isInteger(Number(r.stock)) || Number(r.stock) < 0).length;
   const nNewOpt = add.reduce((n, l) => n + l.length, 0);
-  // ใส่คลังเองได้เฉพาะรหัสที่ไม่อยู่ใน ST — ที่อยู่ใน ST ให้ซิงก์ดูแล
-  const stockEditable = (m, sku) => plan.hasModel && Boolean(sku.trim()) && !st.has(up(sku));
+  // ใส่คลังเองได้ทุกรหัส — รหัสที่มีใน ST ซิงก์รอบถัดไปตั้งเลขจาก ST ทับ (ของตามบิลที่ยังไม่ลง Promax ดู lib/incoming.js)
+  const stockEditable = (m, sku) => plan.hasModel && Boolean(sku.trim());
   // SKU เดิมที่แก้จริง (ค่าไม่เท่าของเดิม)
   const byModel = new Map(plan.models.map((m) => [m.model_id, m]));
   const edits = Object.entries(edit).map(([id, e]) => {
@@ -236,7 +236,7 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
     if (edits.length > 8) eLines.push(`…และอีก ${edits.length - 8} ตัว`);
     const parts = [
       edits.length && `แก้ SKU เดิม ${edits.length} ตัว:\n${eLines.join('\n')}`,
-      stockEdits.length && 'คลังที่ใส่เองยังไม่มีใน ST ระบบไม่ตัดคลังข้ามร้านให้ — รวมทุกร้านอย่าให้เกินของที่มี',
+      stockEdits.length && 'คลังที่ใส่เองรวมทุกร้านอย่าให้เกินของที่มี · รหัสที่มีใน ST ซิงก์รอบถัดไปจะตั้งเลขจาก ST ทับ',
       rows.length && `${lines.join('\n')}\nSKU ใหม่ ${rows.length} ตัว (ตัวเลือกเดิมไม่ถูกแตะ)${firstTiers.length ? `\nสีใหม่ขึ้นเป็นสีแรกใน "${tiers[newTier].name}"` : ''}`,
       rows.length && withImg && `รูป: ${withImg.text}`,
     ].filter(Boolean);
@@ -690,7 +690,7 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
                               <td className={'num ' + (Number(m.stock) === 0 ? 'danger' : '')}>
                                 {stockIn
                                   ? <input className={'bin ' + (stockCh ? (stock === '' || Number(stock) > 99999 ? 'bad' : 'chg') : '')} style={{ width: '100%' }} value={stock} inputMode="numeric" aria-label={`คลัง ${sku}`}
-                                      title={`รหัสนี้ยังไม่มีใน ST ใส่คลังเองได้ · เดิม: ${m.stock ?? 0}`} onChange={(ev) => setE(m.model_id, 'stock', ev.target.value.replace(/\D/g, ''))} />
+                                      title={`${sOk ? 'ซิงก์รอบถัดไปตั้งเลขจาก ST ทับ' : 'รหัสนี้ยังไม่มีใน ST'} · เดิม: ${m.stock ?? 0}`} onChange={(ev) => setE(m.model_id, 'stock', ev.target.value.replace(/\D/g, ''))} />
                                   : Number(m.stock) === 0 ? 'หมด' : m.stock ?? '—'}
                                 {canZero && Number(m.stock) > 0 && (
                                   <div><button type="button" className="linkbtn link" style={{ fontSize: 11 }}
@@ -732,7 +732,7 @@ export default function BasketEditor({ shop, itemId, plan, promoOf = {}, back, s
                   <details className="ehint">
                     <summary>วิธีใช้ตาราง</summary>
                     <ul>
-                      <li>SKU เดิม: แก้{skuEditable ? 'รหัส SKU / ' : ''}ราคาได้ · คลังให้ระบบซิงก์ดูแล ยกเว้นรหัสที่ยังไม่มีใน ST ใส่คลังเองได้{skuEditable ? '' : ` · ${label} เปลี่ยนรหัส SKU เดิมไม่ได้`}</li>
+                      <li>SKU เดิม: แก้{skuEditable ? 'รหัส SKU / ' : ''}ราคา / คลังได้ · รหัสที่มีใน ST ซิงก์รอบถัดไปตั้งคลังจาก ST ทับ{skuEditable ? '' : ` · ${label} เปลี่ยนรหัส SKU เดิมไม่ได้`}</li>
                       {skuEditable && <li>เปลี่ยนรหัส SKU แล้วระบบซิงก์จะจับคู่ ST ด้วยรหัสใหม่{platform === 'tiktok' ? ' · TikTok ต้องรอตรวจ (ราคาไม่ต้อง)' : ''}</li>}
                       <li>แถวเหลือง = SKU ใหม่ · คลังเริ่ม = ST · ไม่อยากขายคู่ไหนให้ใส่คลัง 0</li>
                       <li>ช่องพื้นเหลือง = แก้แล้วยังไม่ได้อัปเดต · ชี้ที่แถวเพื่อดู SKU ID</li>
