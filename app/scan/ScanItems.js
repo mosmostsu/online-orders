@@ -245,6 +245,12 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
     });
   };
 
+  // ลง Seniorsoft เกินที่ต้องจัด / ผิดตัว (ตาม R02.102) ของแต่ละใบ → [{ k, over }]
+  const overOf = (s) => {
+    const want = new Map(s.need.map((n) => [n.k, n.qty]));
+    return [...(snsAll.get(s.id) || NONE)].map(([k, q]) => ({ k, over: q - (want.get(k) || 0) })).filter((x) => x.over > 0);
+  };
+
   // โหมดรอบ: ที่เพิ่งยิงบนสุด → เกิน/ผิดตัว → ยังขาด → ครบแล้ว
   const list = useMemo(() => {
     if (!sheet) return rows;
@@ -255,10 +261,15 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
         const it = n.sku ? ix?.bySku(n.sku) : null;
         return { code: it?.[0] || n.sku || n.name, noSku: !n.sku, name: it?.[1] || (n.sku ? n.name : 'ไม่มี SKU บนแพลตฟอร์ม ต้องเช็คด้วยตา'), need: n.qty, cancelled: n.cancelled, q: 0 };
       }),
-    ];
-    const rank = (r) => (normSku(r.code) === now ? 0 : r.q > r.need ? 1 : r.q < r.need ? 2 : 3);
+      // ลง Seniorsoft ไปแล้วแต่ไม่มีในใบจัดนี้ และไม่ได้ยิงในหน้านี้ — โชว์ให้รู้ แก้จำนวนไม่ได้
+      ...[...snsQty].filter(([k, q]) => q > 0 && !need.has(k) && !got.has(k)).map(([k]) => {
+        const it = ix?.bySku(k);
+        return { code: it?.[0] || k, name: it?.[1] || '', need: 0, cancelled: 0, q: 0, snsOnly: true };
+      }),
+    ].map((r) => ({ ...r, snsOver: Math.max(0, (snsQty.get(normSku(r.code)) || 0) - r.need) }));
+    const rank = (r) => (normSku(r.code) === now ? 0 : r.q > r.need || r.snsOver ? 1 : r.q < r.need ? 2 : 3);
     return all.sort((a, b) => rank(a) - rank(b));
-  }, [sheet, need, rows, now, ix]);
+  }, [sheet, need, rows, now, ix, snsQty]);
 
   const good = rows.filter((r) => !r.bad);
   const nBad = rows.length - good.length;
@@ -269,8 +280,9 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
   const canFill = sheet && booked > 0 ? pieces(fillBooked(rows, sheet.need, snsQty)) - pieces(rows) : 0;
   const tail = `${cut ? ` · หักที่ลง Seniorsoft แล้ว ${cut} ชิ้น` : ''}${nBad ? ` · ไม่รวมที่ไม่พบ ${nBad} รายการ ต้องจดแยก` : ''}`;
   const p = sheet ? progress(sheet.need, rows) : null;
+  const snsOver = sheet ? overOf(sheet).reduce((t, o) => t + o.over, 0) : 0;
   const summary = p
-    ? `ยิงแล้ว ${p.ok}/${p.total} ชิ้น · ${p.left ? `เหลือ ${p.left}` : 'ครบ'}${p.extra ? ` · เกิน/ผิด ${p.extra}` : ''}`
+    ? `ยิงแล้ว ${p.ok}/${p.total} ชิ้น · ${p.left ? `เหลือ ${p.left}` : 'ครบ'}${p.extra ? ` · เกิน/ผิด ${p.extra}` : ''}${snsOver ? ` · ลง Seniorsoft เกิน ${snsOver}` : ''}`
     : rows.length ? `${good.length} รหัส · ${good.reduce((s, r) => s + r.q, 0)} ชิ้น${nBad ? ` · ไม่พบ ${nBad}` : ''}` : 'รายการ';
 
   function refresh() {
@@ -318,10 +330,11 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
         <div className="tabs rtabs">
           {sheets.filter((s) => s.n === sheet.n).map((s) => {
             const x = progress(s.need, (ready && store[s.id]) || []);
+            const over = Math.max(x.extra, overOf(s).reduce((t, o) => t + o.over, 0));
             return (
               <button key={s.id} className="tab rtab" data-plat={s.platform} data-on={cur === s.id ? '1' : '0'} onClick={() => go(s.id)}>
                 <span className="rdot" />{s.name} <small>{hhmm(s.from)}</small> <b>{x.ok}/{x.total}</b>
-                {x.extra > 0 ? <span className="rbad">เกิน {x.extra}</span> : !x.left && <span className="rgood">✓</span>}
+                {over > 0 ? <span className="rbad">เกิน {over}</span> : !x.left && <span className="rgood">✓</span>}
               </button>
             );
           })}
@@ -389,19 +402,19 @@ export default function ScanItems({ rounds, r02, day, today, wantRound, wantShop
           <tbody>
             {list.map((r) => {
               const d = sheet ? r.need - r.q : 0;
-              const tone = r.bad || d < 0 ? 'bad' : normSku(r.code) === now ? 'now' : sheet && !d ? 'done' : '';
+              const tone = r.bad || d < 0 || r.snsOver ? 'bad' : normSku(r.code) === now ? 'now' : sheet && !d ? 'done' : '';
               return (
                 <tr key={normSku(r.code)} data-tone={tone}>
                   <td><div className="scn-c">{r.code}</div><div className="scn-nm">{r.bad ? 'ไม่พบในรายการสินค้า' : r.name}</div></td>
                   <td>
                     {sheet ? (
                       <>
-                        <b className={d > 0 ? 'scn-short' : d < 0 ? 'scn-err' : 'scn-ok'}>{!r.need ? 'ผิดตัว' : d > 0 ? `ขาด ${d}` : d < 0 ? `เกิน ${-d}` : 'ครบ'}</b>
-                        <div className="scn-nm">ต้องจัด {r.need}{sns && ` · ลง Seniorsoft ${snsQty.get(normSku(r.code)) || 0}`}{r.cancelled > 0 && <span className="scn-err"> · ยกเลิก {r.cancelled}</span>}</div>
+                        <b className={r.snsOnly ? 'scn-err' : d > 0 ? 'scn-short' : d < 0 ? 'scn-err' : 'scn-ok'}>{r.snsOnly ? 'ลงผิดตัว' : !r.need ? 'ผิดตัว' : d > 0 ? `ขาด ${d}` : d < 0 ? `เกิน ${-d}` : 'ครบ'}</b>
+                        <div className="scn-nm">ต้องจัด {r.need}{sns && ` · ลง Seniorsoft ${snsQty.get(normSku(r.code)) || 0}`}{r.snsOver > 0 && <b className="scn-err"> (เกิน {r.snsOver})</b>}{r.cancelled > 0 && <span className="scn-err"> · ยกเลิก {r.cancelled}</span>}</div>
                       </>
                     ) : r.price ? r.price.toLocaleString('th-TH') : '–'}
                   </td>
-                  <td>{!r.noSku && (
+                  <td>{!r.noSku && !r.snsOnly && (
                     <div className="scn-q">
                       <button className="btn" disabled={!r.q} aria-label={`ลด ${r.code}`} onClick={() => { setQty(r, r.q - 1); refocus(); }}>−</button>
                       <QtyBox key={r.q} r={r} onQty={(q) => setQty(r, q)} onScan={enter} refocus={refocus} />
