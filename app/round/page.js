@@ -49,10 +49,13 @@ export default async function RoundPage({ searchParams }) {
     const [dayOrders, saved, at] = await Promise.all([loadDay(day), loadR02(day), loadStAt()]);
     stAt = at;
     r02 = saved;
-    const pack = await loadPack(dayOrders.map((o) => o.id));
-    const orders = dayOrders.map((o) => ({ ...o, ...pack.get(o.id) }));
-    rounds = splitRounds(orders);
-    st = await loadSt(orders.flatMap((o) => (o.os_order_items || []).map((i) => i.sku)));
+    // สองคำขอนี้ไม่ขึ้นต่อกัน ยิงพร้อมกัน ไม่ต่อคิว
+    const [pack, stRows] = await Promise.all([
+      loadPack(dayOrders.map((o) => o.id)),
+      loadSt(dayOrders.flatMap((o) => (o.os_order_items || []).map((i) => i.sku))),
+    ]);
+    st = stRows;
+    rounds = splitRounds(dayOrders.map((o) => ({ ...o, ...pack.get(o.id) })));
   } catch (e) {
     err = String(e.message || e);
   }
