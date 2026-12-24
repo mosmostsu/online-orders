@@ -18,6 +18,7 @@
 .scn-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 16px 0 10px; }
 .scn-bar > b { flex: 1 1 220px; font-size: 17px; }
 .scn-bar .btn { min-height: 40px; }
+.scn-fill { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
 .scn-out { width: 100%; margin-bottom: 10px; font: 14px monospace; }
 .scn-tb { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); }
 .scn-tb th { padding: 8px 12px; text-align: left; font-size: 13px; font-weight: 500; color: var(--muted); border-bottom: 1px solid var(--line); }

@@ -5,8 +5,7 @@ import Link from 'next/link';
 import { cookies } from 'next/headers';
 import { db } from '@/lib/supabase';
 import { thaiDay, shiftDay, splitRounds } from '@/lib/rounds';
-import { loadDay, loadSt } from '@/lib/roundDay';
-import { r02FromRow } from '@/lib/r02';
+import { loadDay, loadSt, loadR02 } from '@/lib/roundDay';
 import Nav from '../Nav';
 import AutoRefresh from '../orders/AutoRefresh';
 import RoundView from './RoundView';
@@ -32,12 +31,6 @@ async function loadPack(ids) {
   return out;
 }
 
-// ผลเช็ค R02.102 ที่บันทึกไว้ของวันนั้น (ทุกเครื่องเห็นเหมือนกัน) — ยังไม่ได้รัน supabase/065 = ไม่มี (หน้ายังใช้ได้)
-async function loadR02(day) {
-  const { data, error } = await db().from('os_round_r02').select('*').eq('day', day).maybeSingle();
-  return error ? null : r02FromRow(data);
-}
-
 // เวลาไฟล์ ST ที่ใช้อยู่ (os_st_meta) — โชว์คู่กับจำนวนใน ST ของแถวที่ขาด จะได้รู้ว่าตัวเลขเก่าแค่ไหน
 async function loadStAt() {
   const { data, error } = await db().from('os_st_meta').select('file_modified, synced_at').eq('id', 1).maybeSingle();
@@ -56,10 +49,13 @@ export default async function RoundPage({ searchParams }) {
     const [dayOrders, saved, at] = await Promise.all([loadDay(day), loadR02(day), loadStAt()]);
     stAt = at;
     r02 = saved;
-    const pack = await loadPack(dayOrders.map((o) => o.id));
-    const orders = dayOrders.map((o) => ({ ...o, ...pack.get(o.id) }));
-    rounds = splitRounds(orders);
-    st = await loadSt(orders.flatMap((o) => (o.os_order_items || []).map((i) => i.sku)));
+    // สองคำขอนี้ไม่ขึ้นต่อกัน ยิงพร้อมกัน ไม่ต่อคิว
+    const [pack, stRows] = await Promise.all([
+      loadPack(dayOrders.map((o) => o.id)),
+      loadSt(dayOrders.flatMap((o) => (o.os_order_items || []).map((i) => i.sku))),
+    ]);
+    st = stRows;
+    rounds = splitRounds(dayOrders.map((o) => ({ ...o, ...pack.get(o.id) })));
   } catch (e) {
     err = String(e.message || e);
   }
