@@ -110,3 +110,18 @@ TikTok ไม่มีราคาโปรใน Product API ช่อง "ร�
 
 รุ่น+สี = ชื่อใน ST ตัดไซส์ท้ายชื่อออก (`" - 7"`, `" - XL"`) — ชื่อที่ไม่มีไซส์ท้ายเป็นกลุ่มเดียวของตัวเอง
 เทียบ SKU แบบไม่สนตัวพิมพ์เล็กใหญ่ · Shopee MVP ไม่มี API — รายการสินค้ามาจากส่วนขยาย Chrome (extensions/mvp-stock) วันละรอบ ต้องรัน supabase/049
+
+## LINE MyShop (`/myshop`)
+
+ลงสินค้าจาก Shopee ร้านเดียวกัน (REAL → REAL, SOLID → SOLID) ผ่าน LINE SHOPPING API แล้วให้คลัง/ราคาตาม Seniorsoft เอง
+
+| ไฟล์ | ทำอะไร |
+|---|---|
+| `lib/myshop.js` | ตัวยิง API (header `X-API-KEY` ร้านละคีย์) |
+| `lib/myshopRules.js` | แปลงสินค้าเป็นก้อนของ MyShop · ส่วนลด · หมวด · ยี่ห้อที่พักราคา (Molten) — ฟังก์ชันล้วน มีเทสต์ |
+| `lib/cloneMyshop.js`, `app/api/xclone/shopee-myshop`, `app/myshop` | หน้าเลือกตะกร้า → ดูตัวอย่าง → ลงแบบซ่อน → เปิดขาย |
+| `app/api/sync/myshop` | ทุกชั่วโมง: รายการสินค้า → `os_listings`, คลังจาก ST, ราคาป้ายจาก DC |
+
+เปิดใช้: ตั้ง `MYSHOP_KEY_REAL` → เรียก `/api/sync/myshop?key=…&dry=1` ดูว่าจะเปลี่ยนอะไร → ตั้ง `MYSHOP_STOCK=on` (รอบแรกหลังร้านทิ้งไว้นานใช้ `&force=1`) → `MYSHOP_PRICE=on`
+
+**ยังไม่ได้ทำ:** ดึงออเดอร์จาก MyShop — โครงข้อมูลออเดอร์อยู่ในเอกสารหลังล็อกอิน ระหว่างนี้ของที่ขายใน MyShop จะไปตัดร้านอื่นตอนยิงเข้า Seniorsoft แล้ว Colab อัป ST รอบถัดไป
