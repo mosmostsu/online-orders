@@ -56,10 +56,6 @@
 [functions."sync-thaimart-stock"]
   schedule = "55 * * * *"
 
-# คลัง LINE SHOPPING จาก ST — ทุกชั่วโมง นาทีที่ 57 · เขียนจริงเมื่อ LINE_STOCK=on
-[functions."sync-line-stock"]
-  schedule = "57 * * * *"
-
 # คลิป TikTok ของช่อง Solid/Meta (Display API) → os_videos ให้หน้า /video — วันละ 2 รอบ (คู่มือ TikTok แนะนำทุก 12 ชม.)
 # เป็นตัวต่ออายุโทเคนด้วย (access token อยู่ 24 ชม.) นาทีที่ 20
 # ของคืน (หน้า /returns) — คำขอคืนใหม่ + ใบตีกลับ + ถามว่าขนส่งส่งคืนถึงร้านหรือยัง ทุกชั่วโมง นาทีที่ 40
