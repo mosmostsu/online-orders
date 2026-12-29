@@ -19,6 +19,7 @@
   --plat-lazada: #7c3aed;
   --plat-thisshop: #0ea5e9;
   --plat-thaimart: #d4202a;
+  --plat-line: #06a94d;
   --shop-solid: #f04e23;
   --shop-real: #0ea5e9;
   --shop-mvp: #eab308;
@@ -312,6 +313,7 @@ tr.done:hover { opacity: 1; }
 .chan[data-plat="lazada"] { --dot: var(--plat-lazada); }
 .chan[data-plat="thisshop"] { --dot: var(--plat-thisshop); }
 .chan[data-plat="thaimart"] { --dot: var(--plat-thaimart); }
+.chan[data-plat="line"] { --dot: var(--plat-line); }
 .chan[data-plat]:not([data-on="1"])::before {
   content: ''; flex: none; align-self: center;
   width: 7px; height: 7px; border-radius: 50%; background: var(--dot);
@@ -326,6 +328,7 @@ tr.done:hover { opacity: 1; }
 .chgroup[data-by="platform"][data-plat="tiktok"]   .chglabel { color: #111827; }
 .chgroup[data-by="platform"][data-plat="lazada"]   .chglabel { color: #7c3aed; }
 .chgroup[data-by="platform"][data-plat="thaimart"] .chglabel { color: #d4202a; }
+.chgroup[data-by="platform"][data-plat="line"] .chglabel { color: #06a94d; }
 .chgroup[data-by="platform"][data-plat="thisshop"] .chglabel { color: #0284c7; }
 /* กดชิปร้านแล้วหน้ายังโหลดอยู่ (app/ShopBarView.js · useLinkStatus): ชิปไฮไลต์ + เนื้อหาใต้แถบจางลง รู้ว่าระบบรับคำสั่งแล้ว */
 .chpend { display: none; }
@@ -412,6 +415,7 @@ body:has(.asel .chpend[data-p="1"]) .ast-wrap, body:has(.asel .chpend[data-p="1"
 .plat[data-plat="lazada"]   { color: #7c3aed; }   /* ม่วง */
 .plat[data-plat="thisshop"] { color: #0284c7; }   /* ฟ้า */
 .plat[data-plat="thaimart"] { color: #d4202a; }   /* แดง */
+.plat[data-plat="line"]     { color: #06a94d; }   /* เขียว */
 
 /* ชื่อร้าน — ร้านหนึ่งอาจขายหลายช่องทาง ให้สีต่างกันจะได้แยกออกเร็ว */
 .shop { font-weight: 600; }

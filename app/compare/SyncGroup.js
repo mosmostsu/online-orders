@@ -8,8 +8,8 @@ import { SHOPEE_NO_API } from '@/lib/shopGroups';
 // ร้านที่ไม่มี API (Shopee MVP, Shopee PACE, Thaimart) ข้ามให้
 // เลือกได้ว่าจะดึงร้านไหน (เมนูดรอปดาวน์: ติ๊กร้าน แล้วกด "ซิงก์") — ดึงทั้งกลุ่มนานเกินถ้าต้องการแค่บางแพลตฟอร์ม
 // ระหว่างทำงานโชว์แผงความคืบหน้าเต็มความกว้าง (ตัวหมุน + สถานะต่อร้าน + เวลาที่ผ่านไป) ไม่ให้เหมือนค้าง
-const API_PLATFORMS = ['shopee', 'tiktok', 'lazada', 'thisshop'];
-const PLATFORM_LABEL = { tiktok: 'TikTok', shopee: 'Shopee', lazada: 'Lazada', thisshop: 'ThisShop', thaimart: 'Thaimart' };
+const API_PLATFORMS = ['shopee', 'tiktok', 'lazada', 'thisshop', 'line'];
+const PLATFORM_LABEL = { tiktok: 'TikTok', shopee: 'Shopee', lazada: 'Lazada', thisshop: 'ThisShop', thaimart: 'Thaimart', line: 'LINE' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const labelOf = (s) => `${PLATFORM_LABEL[s.platform] || s.platform} ${s.shop}`;
 const keyOf = (s) => `${s.platform}:${s.shop}`;

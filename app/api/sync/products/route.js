@@ -23,6 +23,7 @@ import {
   saveListings, storedListings, removeListings, getCursor, setCursor, removeUntouched,
 } from '@/lib/listings';
 import { listShops, usableToken } from '@/lib/tokens';
+import { lineShops, syncLineListings } from '@/lib/lineSync';
 import { db } from '@/lib/supabase';
 import { keepTiktokPromo } from '@/lib/discounts';
 
@@ -32,7 +33,7 @@ export const maxDuration = 60;
 const TIME_BUDGET_MS = 17000;
 const STALE_HOURS = 3;
 const LOCK_MS = 60000;
-const PLATFORMS = ['shopee', 'tiktok', 'lazada', 'thisshop'];
+const PLATFORMS = ['shopee', 'tiktok', 'lazada', 'thisshop', 'line'];
 const LZ_PARALLEL = 4;   // Lazada หน้าละ 10 ตะกร้า ยิงพร้อมกัน 4 หน้า ≈ 40 ตะกร้าต่อ ~3 วินาที
 const TS_PARALLEL = 8;   // หน้าละ 2 ตะกร้า ยิงพร้อมกัน 8 หน้าแล้วไม่พลาด (หน้าละ 10 ยิง 8 พร้อมกันเคยโดน "connection timed out")
 
@@ -261,7 +262,7 @@ async function run(req) {
     // ThisShop ไม่มีแถวใน os_shop_tokens (ขอโทเคนสดด้วย appId+appSecret ทุกครั้ง) มีร้านเดียว
     const list = p === 'thisshop'
       ? (process.env.THISSHOP_APP_ID ? [{ platform: 'thisshop', shop: 'THISSHOP' }] : [])
-      : await listShops(p);
+      : p === 'line' ? lineShops() : await listShops(p);
     for (const s of list) if (!shopFilter || s.shop === shopFilter) shops.push(s);
   }
   if (!shops.length) return NextResponse.json({ ok: false, error: 'ไม่พบร้านที่ผูกไว้' }, { status: 400 });
@@ -280,6 +281,7 @@ async function run(req) {
       .select('id').maybeSingle();
     try {
       const r = row.platform === 'thisshop' ? await syncThisshop(row, t0)
+        : row.platform === 'line' ? await syncLineListings(row.shop)
         : row.platform === 'shopee' ? await syncShopee(await usableToken(row), t0)
           : row.platform === 'lazada' ? await syncLazada(await usableToken(row), t0)
             : await syncTiktok(await usableToken(row), t0);

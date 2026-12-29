@@ -26,11 +26,11 @@ export const dynamic = 'force-dynamic';
 const PAGE_SIZE = 50;            // มุมมองรุ่น+สี
 const TABLE_SIZES = [50, 100, 200];
 const TABLE_SORTS = ['brand', 'cat', 'sku', 'name', 'qty', 'price'];
-const PLATFORM_LABEL = { tiktok: 'TikTok', shopee: 'Shopee', lazada: 'Lazada', thisshop: 'ThisShop', thaimart: 'Thaimart' };
+const PLATFORM_LABEL = { tiktok: 'TikTok', shopee: 'Shopee', lazada: 'Lazada', thisshop: 'ThisShop', thaimart: 'Thaimart', line: 'LINE' };
 // กลุ่มร้านแบบ allsitepd (ใช้แค่ตั้งชื่อหัวคอลัมน์) — ThisShop อยู่กลุ่ม REAL
 const groupOf = (s) => (s.platform === 'thisshop' ? 'REAL' : String(s.shop).toUpperCase());
 // ตัวย่อหัวคอลัมน์แบบ allsitepd: SHO REAL / TIK SOLID / THIS REAL
-const SHORT = { shopee: 'SHO', tiktok: 'TIK', thisshop: 'THIS', lazada: 'LAZ', thaimart: 'THM' };
+const SHORT = { shopee: 'SHO', tiktok: 'TIK', thisshop: 'THIS', lazada: 'LAZ', thaimart: 'THM', line: 'LINE' };
 const colLabel = (s) => `${SHORT[s.platform] || s.platform.toUpperCase()} ${groupOf(s)}`;
 const VIEWS = [
   { key: 'table', label: 'ALL SITE' },

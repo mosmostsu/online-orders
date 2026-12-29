@@ -10,7 +10,7 @@ export default async () => {
   // ร้านที่ผูกไว้ใน os_shop_tokens — Shopee MVP ยังไม่ได้ผูก ผูกแล้วค่อยเพิ่มตรงนี้
   // Lazada แยกไปตัวตั้งเวลาของตัวเอง (sync-products-lazada.mjs ทุก 10 นาที) — รอบละได้แค่ ~40 ตะกร้า
   const shops = [
-    ['shopee', 'SOLID'], ['shopee', 'REAL'], ['tiktok', 'SOLID'], ['tiktok', 'MVP'], ['thisshop', 'THISSHOP'],
+    ['shopee', 'SOLID'], ['shopee', 'REAL'], ['tiktok', 'SOLID'], ['tiktok', 'MVP'], ['thisshop', 'THISSHOP'], ['line', 'REAL'],
   ];
   const hit = async ([platform, shop]) => {
     const q = new URLSearchParams({ key, platform, shop });
