@@ -5,6 +5,7 @@ import { fetchOrders, normalizeOrder } from '@/lib/thaimart';
 import { listShops, usableToken } from '@/lib/tokens';
 import { upsertOrders } from '@/lib/ingest';
 import { autoZeroFromOrders } from '@/lib/autoZero';
+import { notifyNewOrders } from '@/lib/newOrders';
 import { db } from '@/lib/supabase';
 
 export const dynamic = 'force-dynamic';
@@ -72,6 +73,8 @@ async function run(req) {
       result.push({ shop: row.shop, error: msg });
     }
   }
+  // เผื่อ webhook หลุด
+  try { await notifyNewOrders(); } catch (e) { console.error('แจ้งออเดอร์ใหม่ไม่สำเร็จ:', e.message); }
   return NextResponse.json({ ok: true, result });
 }
 

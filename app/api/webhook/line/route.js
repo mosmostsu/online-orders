@@ -10,6 +10,7 @@ import { lineReady } from '@/lib/lineShop';
 import { fetchRecords } from '@/lib/lineSync';
 import { upsertOrders } from '@/lib/ingest';
 import { autoZeroFromOrders } from '@/lib/autoZero';
+import { notifyNewOrders } from '@/lib/newOrders';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -38,8 +39,12 @@ export async function POST(req) {
     try { await autoZeroFromOrders(records); } catch (e) { console.error('ตัดคลังอัตโนมัติไม่สำเร็จ:', e.message); }
     const { notifyRisky } = await import('@/app/api/notify/risky/route');
     const { notifyExpress } = await import('@/app/api/notify/express/route');
-    try { await notifyRisky(); } catch (e) { console.error('แจ้งยกเลิกไม่สำเร็จ:', e.message); }
-    try { await notifyExpress(); } catch (e) { console.error('แจ้งส่งด่วนไม่สำเร็จ:', e.message); }
+    // พร้อมกัน — ต้องตอบกลับภายใน 5 วินาที
+    await Promise.all([
+      notifyRisky().catch((e) => console.error('แจ้งยกเลิกไม่สำเร็จ:', e.message)),
+      notifyExpress().catch((e) => console.error('แจ้งส่งด่วนไม่สำเร็จ:', e.message)),
+      notifyNewOrders().catch((e) => console.error('แจ้งออเดอร์ใหม่ไม่สำเร็จ:', e.message)),
+    ]);
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error('webhook line พลาด:', e.message);
