@@ -2,11 +2,12 @@
 //   GET  ?shop=REAL                                  → รายการที่โคลนได้ + สถานะร้าน LINE (อ่านอย่างเดียว)
 //   POST { shop, id, from: 'shopee' | 'thisshop', categoryId, test } → โคลนหนึ่งตะกร้า (ซ่อน + สต็อก 0 เสมอ)
 //   POST { shop, action: 'delete-test', itemId }     → ลบสินค้า [TEST]
+//   POST { shop, action: 'delete-split', itemId }    → ลบตัวที่โคลนจากตะกร้าแยกรหัส เมื่อมีตะกร้ารวมแล้ว
 //   POST { shop, action: 'show' | 'hide', itemId }    → เปิดขาย / ซ่อน ตัวที่โคลนมา
 //   POST { shop, action: 'rename-old', limit }       → เติม [ของเก่า] หน้าชื่อของเดิม ทีละไม่เกิน 40 ตัว
 import { NextResponse } from 'next/server';
 import { revalidateTag } from 'next/cache';
-import { ROUTES, planLine, cloneToLine, deleteTest, renameOld, setOnSale } from '@/lib/cloneLine';
+import { ROUTES, planLine, cloneToLine, deleteTest, deleteSplit, renameOld, setOnSale } from '@/lib/cloneLine';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -26,6 +27,7 @@ export async function POST(req) {
   if (!shop) return bad('ร้านนี้ยังไม่รองรับ');
   try {
     if (b.action === 'delete-test') return NextResponse.json({ ok: true, ...(await deleteTest({ itemId: b.itemId, dst: shop })) });
+    if (b.action === 'delete-split') return NextResponse.json({ ok: true, ...(await deleteSplit({ itemId: b.itemId, dst: shop })) });
     if (b.action === 'rename-old') return NextResponse.json({ ok: true, ...(await renameOld({ dst: shop, limit: b.limit })) });
     if (b.action === 'show' || b.action === 'hide') {
       const r = await setOnSale({ itemId: b.itemId, dst: shop, on: b.action === 'show' });
