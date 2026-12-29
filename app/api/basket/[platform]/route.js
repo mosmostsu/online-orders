@@ -25,6 +25,8 @@
 // GET  ?shop=&itemId=&attrSearch=<attribute_id>&q=  → { ok, values } ค่าของแอตทริบิวต์ที่ต้องค้น (Shopee)
 // POST { action: 'status', shop, itemId, on: true|false } → เปิด/ปิดการขาย
 // POST { action: 'stock', shop, itemId, skuIds: [model_id], qty } → ตั้งคลังตัวเลือกที่ระบุ (ตั้ง 0 สต็อกหลอกที่ไม่มีรหัสใน ST)
+// POST { action: 'stock-st', shop, itemId, models: [{ model_id, sku }] } → ตั้งคลังทุกตัวเลือกตาม ST ล่าสุด − ออเดอร์หลังเวลาไฟล์
+//   ตัวเลือกที่รหัสไม่อยู่ใน ST ไม่แตะ · ไม่แตะราคา/โปร/รหัส SKU
 // POST { action: 'more', shop, itemId, pkg?: { weight, l, w, h }, sizeChart?: รหัสรูป, brand?: { id, name }, attrs?: [{ id, values }] }
 // GET  ?shop=&itemId=&cats=1          → { ok, cats: [{ id, path }] } หมวดปลายของ Shopee
 // GET  ?shop=&itemId=&catNeeds=<id>   → { ok, need: [...] } แอตทริบิวต์บังคับของหมวดใหม่ที่ตะกร้ายังไม่มีค่า (Shopee)
@@ -45,6 +47,8 @@ import { moreInfo, brandSearch, attrSearch, setStatus, setMore } from '@/lib/bas
 import { fetchImageBytes } from '@/lib/cloneCommon';
 import { itemGallery } from '@/lib/basketGallery';
 import { setStockOne } from '@/lib/autoZero';
+import { db } from '@/lib/supabase';
+import { fetchCentralMeta } from '@/lib/central';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -175,6 +179,43 @@ export async function POST(req, ctx) {
     try {
       const results = await setStockOne((await ctx.params).platform, shop, String(b.itemId), ids, qty);
       return NextResponse.json({ ok: results.every((r) => !r.error), results });
+    } catch (e) { return fail(e); }
+  }
+  if (b.action === 'stock-st') {
+    const models = (Array.isArray(b.models) ? b.models : [])
+      .map((m) => ({ id: String(m?.model_id ?? ''), sku: String(m?.sku ?? '').trim() }))
+      .filter((m) => digits(m.id));
+    if (!models.length || models.length > 200) return NextResponse.json({ ok: false, error: 'models ต้องมี 1-200 ตัว' }, { status: 400 });
+    try {
+      const sb = db();
+      const { data: meta } = await sb.from('os_st_meta').select('updated, file_modified').eq('id', 1).maybeSingle();
+      if (!meta?.file_modified) return NextResponse.json({ ok: false, error: 'ไม่รู้เวลาไฟล์ ST — กดอัปเดต ST ที่หน้าลงครบไหมก่อน' }, { status: 400 });
+      const central = await fetchCentralMeta('ST').catch(() => null);
+      if (central?.updated && central.updated !== meta.updated) {
+        return NextResponse.json({ ok: false, error: 'ST ในเว็บยังไม่ใช่ไฟล์ล่าสุด — กดอัปเดต ST ที่หน้าลงครบไหมก่อน แล้วกดใหม่' }, { status: 409 });
+      }
+      const skus = [...new Set(models.map((m) => m.sku).filter(Boolean))];
+      const left = new Map();
+      if (skus.length) {
+        const { data, error } = await sb.rpc('os_auto_zero_remaining', { p_skus: skus, p_since: meta.file_modified });
+        if (error) throw new Error('คิดคงเหลือไม่สำเร็จ: ' + error.message);
+        for (const r of data || []) left.set(String(r.req).toLowerCase(), Math.max(0, (Number(r.st_qty) || 0) - (Number(r.sold) || 0)));
+      }
+      const byQty = new Map();
+      const notInSt = [];
+      for (const m of models) {
+        const q = m.sku ? left.get(m.sku.toLowerCase()) : undefined;
+        if (q === undefined) { notInSt.push(m.sku || m.id); continue; }
+        if (!byQty.has(q)) byQty.set(q, []);
+        byQty.get(q).push(m.id);
+      }
+      const platform = (await ctx.params).platform;
+      const results = [];
+      for (const [qty, ids] of byQty) {
+        for (const r of await setStockOne(platform, shop, String(b.itemId), ids, qty)) results.push({ ...r, qty });
+      }
+      const set = Object.fromEntries([...byQty].flatMap(([qty, ids]) => ids.map((id) => [id, qty])));
+      return NextResponse.json({ ok: results.every((r) => !r.error), results, set, notInSt, stFile: meta.file_modified });
     } catch (e) { return fail(e); }
   }
   if (b.action === 'edit') {
