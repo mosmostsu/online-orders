@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 // วางอยู่ใน <summary> จึงกันไม่ให้แถวกาง/หุบตามตอนกด
 // ระหว่างทำงาน: ปุ่มหมุน + ข้อความ "กำลังรีเฟรช…" + หรี่ทั้งแถว · จบแล้วโชว์ผลค้างไว้ 8 วินาที
 // ร้านที่ไม่มี API (Shopee MVP, ThisShop, Thaimart) เซิร์ฟเวอร์ข้ามให้เอง
-const PLATFORM_LABEL = { tiktok: 'TikTok', shopee: 'Shopee', lazada: 'Lazada', thisshop: 'ThisShop', thaimart: 'Thaimart' };
+const PLATFORM_LABEL = { tiktok: 'TikTok', shopee: 'Shopee', lazada: 'Lazada', thisshop: 'ThisShop', thaimart: 'Thaimart', line: 'LINE' };
 
 const KEEP_KEY = 'cmp-reopen';
 

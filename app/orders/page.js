@@ -12,6 +12,7 @@ import SearchBox from './SearchBox';
 import Nav from '../Nav';
 import ShopBar from '../ShopBar';
 import { shopGroup } from '@/lib/shopGroups';
+import { lineShops } from '@/lib/lineSync';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,10 +25,10 @@ const SHOP_PLATFORMS = ['shopee', 'tiktok', 'lazada', 'thaimart'];
 const cachedChannels = unstable_cache(async () => {
   const { data, error } = await db().from('os_shop_tokens').select('platform, shop').in('platform', SHOP_PLATFORMS);
   if (error) throw new Error(error.message);
-  return data || [];
-}, ['orders-channels-v3'], { revalidate: 300 });
+  return [...(data || []), ...lineShops()];
+}, ['orders-channels-v4'], { revalidate: 300 });
 
-const PLATFORM_NAME = { tiktok: 'TikTok', shopee: 'Shopee', lazada: 'Lazada', thisshop: 'ThisShop', thaimart: 'Thaimart' };
+const PLATFORM_NAME = { tiktok: 'TikTok', shopee: 'Shopee', lazada: 'Lazada', thisshop: 'ThisShop', thaimart: 'Thaimart', line: 'LINE' };
 
 // เซิร์ฟเวอร์ที่ Netlify เป็นเวลา UTC — ต้องบังคับโซนไทย ไม่งั้นเวลาเพี้ยนไป 7 ชั่วโมง
 const TH = { timeZone: 'Asia/Bangkok' };

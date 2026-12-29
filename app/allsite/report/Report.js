@@ -12,7 +12,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { HANDOFF } from '../Selection';
 import CloneThisShop from './CloneThisShop';
 
-const SHORT = { shopee: 'SHO', tiktok: 'TIK', thisshop: 'THIS', lazada: 'LAZ', thaimart: 'THM' };
+const SHORT = { shopee: 'SHO', tiktok: 'TIK', thisshop: 'THIS', lazada: 'LAZ', thaimart: 'THM', line: 'LINE' };
 const HIDE_SHOPS = 'allsite-report-hidden-shops';   // ร้านที่ซ่อนคอลัมน์ไว้ (จำในเครื่องนี้)
 const shopKey = (s) => `${s.platform}:${s.shop}`;
 const groupOf = (s) => (s.platform === 'thisshop' ? 'REAL' : String(s.shop).toUpperCase());

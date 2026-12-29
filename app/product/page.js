@@ -16,6 +16,9 @@ import SkuMore from './SkuMore';
 import RefreshOne from './RefreshOne';
 import ShopBar from '../ShopBar';
 import PromoPop from './PromoPop';
+import PinBox from '../PinBox';
+import LineClone from './LineClone';
+import { lineShops } from '@/lib/lineSync';
 import { salesUnlocked } from '@/lib/pin';
 import { shopeeShops, tiktokShops, lazadaShops } from '@/lib/discounts';
 
@@ -24,7 +27,7 @@ export const dynamic = 'force-dynamic';
 const PAGE_SIZES = [12, 24, 48];   // เหมือนหลังร้าน Shopee — หน้าเล็กโหลดเร็ว
 const PREVIEW_SKUS = 3;
 const LOW_STOCK = 2;   // เหลือ ≤2 = ควรระวัง (มาตรการกันชิ้นสุดท้ายใน CLAUDE.md) — ตัวเลขเดียวกับใน supabase/034
-const PLATFORM_LABEL = { tiktok: 'TikTok', shopee: 'Shopee', lazada: 'Lazada', thisshop: 'ThisShop', thaimart: 'Thaimart' };
+const PLATFORM_LABEL = { tiktok: 'TikTok', shopee: 'Shopee', lazada: 'Lazada', thisshop: 'ThisShop', thaimart: 'Thaimart', line: 'LINE' };
 // แถบบนตามหลังร้าน Shopee
 const TABS = [
   { key: 'all', label: 'ทั้งหมด' },
@@ -76,12 +79,16 @@ export default async function ProductPage({ searchParams }) {
       // % กับ _ เป็นอักขระพิเศษของ ilike — ตัดออกให้ค้นตรงตัว
       p_q: q.replace(/[%_]/g, ' ').trim(), p_page: page, p_size: size, p_preview: PREVIEW_SKUS,
     }));
+    // LINE ที่ยังไม่มีสินค้าเก็บไว้ ฐานข้อมูลจะตอบร้านอื่นมาแทน — โชว์เป็นร้านว่างให้โคลนตัวแรกได้
+    if (pf === 'line' && d?.platform !== 'line' && lineShops().some((s) => s.shop === sh)) d = { shop_list: d?.shop_list, platform: 'line', shop: sh };
   } catch (e) {
     err = String(e.message || e);
   }
 
   const tDb = Date.now() - t0;
-  const shops = shopsFrom(d?.shop_list);
+  // LINE ต่อท้ายเอง จนกว่าจะรัน supabase/075 (หลังจากนั้นฐานข้อมูลส่งมาให้ จึงกันซ้ำ)
+  const dbShops = shopsFrom(d?.shop_list);
+  const shops = [...dbShops, ...lineShops().filter((x) => !dbShops.some((y) => y.platform === x.platform && y.shop === x.shop))];
   const cur = d?.platform ? { platform: d.platform, shop: d.shop } : shops[0];
   const shopCounts = Object.fromEntries(shops.map((s) => [`${s.platform}:${s.shop}`, s.n]));
   const counts = d?.counts || {};
@@ -112,6 +119,7 @@ export default async function ProductPage({ searchParams }) {
   const promoShops = { shopee: shopeeShops, tiktok: tiktokShops, lazada: lazadaShops }[cur?.platform];
   const canPromo = Boolean(promoShops) && (await salesUnlocked()) && (await promoShops().catch(() => [])).includes(cur.shop);
   const canEdit = canPromo;   // หน้าแก้ไขสินค้า (เพิ่มสี/ไซส์/SKU) — Shopee / TikTok / Lazada
+  const lineUnlocked = cur?.platform === 'line' && (await salesUnlocked());
   const promoOf = (r) => ({ platform: cur.platform, shop: cur.shop, itemId: r.product_id, title: r.title });
   const detailHref = (id) => `/product/${cur.platform}/${encodeURIComponent(cur.shop)}/${encodeURIComponent(id)}`;
 
@@ -151,6 +159,14 @@ export default async function ProductPage({ searchParams }) {
         <div className="note">
           <b>ดึงข้อมูลไม่ได้</b><br />{err}<br /><br />
           รัน <code>supabase/030</code> ถึง <code>034</code> ใน Supabase ก่อน แล้วกด “ดึงสินค้า”
+        </div>
+      )}
+
+      {!err && cur?.platform === 'line' && (
+        <div className="pcard" style={{ marginBottom: 12 }}>
+          <b>โคลนจาก Shopee {cur.shop} และรองเท้าสตั๊ดที่มีเฉพาะใน ThisShop</b>
+          <PinBox unlocked={lineUnlocked} back={qs({})} wrong={sp?.pin === 'wrong'} label="โคลน / เปิดขาย" />
+          {lineUnlocked && <LineClone shop={cur.shop} />}
         </div>
       )}
 
@@ -258,7 +274,7 @@ export default async function ProductPage({ searchParams }) {
                             {canEdit && (
                               <Link prefetch={false} className="link" href={`${detailHref(r.product_id)}/edit`}>แก้ไขสินค้า</Link>
                             )}
-                            <RefreshOne platform={cur.platform} shop={cur.shop} id={r.product_id} />
+                            {cur.platform !== 'line' && <RefreshOne platform={cur.platform} shop={cur.shop} id={r.product_id} />}
                           </div>
                         </div>
                       </div>
